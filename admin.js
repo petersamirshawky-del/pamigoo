@@ -81,8 +81,8 @@ export async function getAllCustomers() {
   });
 
   return profiles.map(p => {
-    const invs = invByPhone[p.phone] || []; // الفواتير لسه بتتربط بالموبايل
-    const ws = walletsByUserId[p.id] || []; // ✅ المحافظ بقت بتتربط بالـ ID
+    const invs = invByPhone[p.phone] || [];
+    const ws = walletsByUserId[p.id] || [];
     const balance = ws.reduce((s, w) => s + parseFloat(w.balance || 0), 0);
     const earned = ws.reduce((s, w) => s + parseFloat(w.earned || 0), 0);
     const spent = ws.reduce((s, w) => s + parseFloat(w.spent || 0), 0);
@@ -96,6 +96,7 @@ export async function getAllCustomers() {
     };
   });
 }
+
 // ============================================================
 // جلب كل الفواتير
 // ============================================================
@@ -144,25 +145,39 @@ export async function addTrader({ bankCode, name, phone, category, subCategories
 }
 
 // ============================================================
-// تجميد تاجر
+// تجميد تاجر (✅ تم التعديل هنا عشان نتأكد إن التحديث بيحصل)
 // ============================================================
 export async function freezeMerchant(merchantId, frozen) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('merchants')
     .update({ frozen: frozen })
-    .eq('id', merchantId);
+    .eq('id', merchantId)
+    .select(); // ✅ السطر ده بيجبر السيرفر يرجع الداتا عشان نتأكد
+
   if (error) throw error;
+  
+  // لو مفيش داتا راجعة، يبقى مفيش صف اتعدل (مشكلة صلاحيات أو ID غلط)
+  if (!data || data.length === 0) {
+    throw new Error('فشل التحديث: التاجر غير موجود أو ليس لديك صلاحية (RLS)');
+  }
+  
+  console.log("✅ الداتابيز اتحدثت للقيمة:", data[0].frozen); // للتأكيد في الكونسول
+  return data;
 }
 
 // ============================================================
-// تحديث نسبة تاجر
+// تحديث نسبة تاجر (✅ تم التعديل هنا)
 // ============================================================
 export async function updateMerchantRate(merchantId, rate) {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('merchants')
     .update({ cashback_rate: rate })
-    .eq('id', merchantId);
+    .eq('id', merchantId)
+    .select();
+    
   if (error) throw error;
+  if (!data || data.length === 0) throw new Error('فشل تحديث النسبة: تأكد من الصلاحيات');
+  return data;
 }
 
 // ============================================================
@@ -266,7 +281,6 @@ export async function returnInvoiceAdmin(invoiceId, returnAmount) {
 // حذف فاتورة (أدمن) + تسجيل في audit_log
 // ============================================================
 export async function deleteInvoice(invoiceId, deleteCashback = false) {
-  // ✅ سجّل العملية في audit_log أول حاجة
   try {
     const { data: invData } = await supabase
       .from('invoices')
@@ -288,7 +302,6 @@ export async function deleteInvoice(invoiceId, deleteCashback = false) {
     console.error('Audit log error:', e);
   }
 
-  // لو عايز يخصم الكاش باك من المحفظة
   if (deleteCashback) {
     try {
       const { data: inv } = await supabase
@@ -337,7 +350,7 @@ export async function getNotifications() {
 }
 
 // ============================================================
-// تحديث بيانات تاجر (أدمن)
+// تحديث بيانات تاجر (أدمن) (✅ تم التعديل هنا)
 // ============================================================
 export async function adminUpdateMerchant(merchantId, data) {
   const updateData = {
@@ -355,38 +368,34 @@ export async function adminUpdateMerchant(merchantId, data) {
     whatsapp: data.whatsapp || null
   };
 
-  const { error } = await supabase
+  const { data: updatedData, error } = await supabase
     .from('merchants')
     .update(updateData)
-    .eq('id', merchantId);
+    .eq('id', merchantId)
+    .select();
 
   if (error) throw error;
+  if (!updatedData || updatedData.length === 0) throw new Error('فشل التعديل: تأكد من الصلاحيات');
+  return updatedData;
 }
 
 // ============================================================
 // تحديث بيانات عميل (أدمن)
 // ============================================================
 export async function adminUpdateCustomer(oldPhone, newName, newPhone) {
-  // ✅ لو رقم الموبايل اتغير، نحدثه في كل الجداول
   const updates = [];
 
-  // 1. تحديث profiles
   updates.push(
     supabase.from('profiles').update({ name: newName, phone: newPhone }).eq('phone', oldPhone)
   );
 
-  // 2. تحديث invoices (customer_phone)
   if (newPhone !== oldPhone) {
     updates.push(
       supabase.from('invoices').update({ customer_phone: newPhone }).eq('customer_phone', oldPhone)
     );
-
-    // 3. تحديث wallets (customer_phone)
     updates.push(
       supabase.from('wallets').update({ customer_phone: newPhone }).eq('customer_phone', oldPhone)
     );
-
-    // 4. تحديث special_requests (customer_phone)
     updates.push(
       supabase.from('special_requests').update({ customer_phone: newPhone }).eq('customer_phone', oldPhone)
     );
@@ -478,7 +487,6 @@ export async function getOfferEventsStats() {
 // ✅ تقرير كامل للتاجر
 // ============================================================
 export async function getMerchantFullReport(merchantId) {
-  // 1. جلب الفواتير
   const { data: invoices, error: invErr } = await supabase
     .from('invoices')
     .select('*')
@@ -495,19 +503,14 @@ export async function getMerchantFullReport(merchantId) {
   const totalCashbackSpent = activeInvoices.reduce((s, i) => s + parseFloat(i.used_cashback || 0), 0);
   const totalCashbackRemaining = totalCashbackGiven - totalCashbackSpent;
 
-  // 2. عدد العملاء الفريدين
   const uniqueCustomers = new Set(activeInvoices.map(i => i.customer_phone)).size;
-
-  // 3. متوسط الفاتورة
   const avgInvoice = activeInvoices.length > 0 ? (totalSales / activeInvoices.length) : 0;
 
-  // 4. عدد العروض
   const { data: offers } = await supabase
     .from('offers')
     .select('id')
     .eq('merchant_id', merchantId);
 
-  // 5. عدد الفواتير المحذوفة (من audit_log)
   let deletedCount = 0;
   try {
     const { data: deleted } = await supabase
