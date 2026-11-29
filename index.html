@@ -257,8 +257,7 @@
       <div class="section-title"><h3>🎁 كل العروض</h3></div>
       <div class="noon-grid" id="offersGrid"></div>
     </div>
-
-    <div class="tab-content" id="tab-invoice">
+            <div class="tab-content" id="tab-invoice">
       <div class="card" id="customerPendingInvoicesCard" style="display:none;border-right:4px solid #f59e0b">
         <h4 style="margin-bottom:10px">⏳ فواتير في انتظار تأكيدك</h4>
         <p style="font-size:13px;color:#6b7280;margin-bottom:12px">أكد استلامك للبضاعة عشان الكاش باك يتحسب</p>
@@ -1080,6 +1079,23 @@
         <button onclick="window.handleAdminFreeze()" id="admModalFreezeBtn" style="background: #f59e0b; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">❄️ إيقاف</button>
         <button onclick="window.admModalPass()" style="background: #8b5cf6; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🔒 كلمة المرور</button>
         <button onclick="window.admModalDelete()" style="background: #ef4444; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🗑️ حذف</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ✅ نافذة إجراءات العميل الجديدة -->
+  <div class="modal-overlay" id="adminCustomerActionModal" style="display:none; z-index: 10000; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.6); align-items: center; justify-content: center;" onclick="window.closeAdminCustomerModal(event)">
+    <div class="modal-box" onclick="event.stopPropagation()" style="max-width:380px; width: 90%; background: #fff; text-align:center; padding: 24px 20px; border-radius: 16px; position: relative;">
+      <button class="close-btn" onclick="window.closeAdminCustomerModal()" style="position: absolute; top: 10px; left: 10px; background: #eee; border: none; border-radius: 50%; width: 30px; height: 30px; cursor: pointer;">✕</button>
+      
+      <h3 id="admModalCustomerName" style="margin-bottom: 24px; color: var(--primary); font-size: 18px;">اسم العميل</h3>
+      
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <button onclick="window.admModalEditCust()" style="background: #1a2a6c; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">✏️ تعديل بيانات</button>
+        <button onclick="window.admModalPassCust()" style="background: #8b5cf6; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🔒 كلمة المرور</button>
+        <button onclick="window.admModalBalCust()" style="background: #10b981; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">💰 تعديل الرصيد</button>
+        <button onclick="window.admModalResetCust()" style="background: #f59e0b; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🔄 تصفير الرصيد</button>
+        <button onclick="window.admModalDelCust()" style="background: #ef4444; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🗑️ حذف العميل</button>
       </div>
     </div>
   </div>
