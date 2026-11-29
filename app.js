@@ -2202,94 +2202,30 @@ async function renderAdminTraders() {
   let list = adminData.merchants;
 
   if (search) list = list.filter(m => (m.name || '').toLowerCase().includes(search) || (m.phone || '').includes(search) || (m.bank_code || '').toLowerCase().includes(search));
-  if (!list.length) { el.innerHTML = <p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>; return; }
+  if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>`; return; }
 
   el.innerHTML = list.map(m => {
-    const isFrozen = m.frozen === true;
-    const statusText = isFrozen ? 'موقوف ❄️' : 'نشط ✅';
-    const statusColor = isFrozen ? '#ef4444' : '#10b981';
-    const logo = m.logo_url ? <img src="${escapeHtml(m.logo_url)}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle"> : escapeHtml(m.icon || '🏪');
-
-    // عرض الاسم بس
-    return `<div onclick="window.openAdminActionModal('${escapeJs(m.id)}')" style="background:#fff; padding:15px; border-radius:12px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,0.05); border-right:4px solid ${statusColor};">
-      <div style="display:flex; align-items:center; gap:10px;">
-        <span style="font-size:24px;">${logo}</span>
-        <strong style="color:#333; font-size:16px;">${escapeHtml(m.name)}</strong>
+    const rate = m.cashback_rate || 15;
+    const logo = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle">` : escapeHtml(m.icon || '🏪');
+    const typeBadge = m.merchant_type === 'warehouse' ? '📦' : (m.merchant_type === 'both' ? '🔄' : '🏪');
+    return `<div class="admin-item">
+      <div class="head">
+        <span class="title">${logo} ${escapeHtml(m.name)} ${typeBadge}</span>
+        ${m.frozen ? '<span class="frozen-badge">❄️ موقوف</span>' : '<span class="active-badge">✅ نشط</span>'}
       </div>
-      <span style="color:${statusColor}; font-weight:bold; font-size:12px; background:${statusColor}15; padding:4px 8px; border-radius:10px;">${statusText}</span>
+      <div class="info">🔑 ${escapeHtml(m.bank_code)} | 📱 ${escapeHtml(m.phone || '-')} | 💰 ${rate}%</div>
+      <div class="info">📍 ${m.lat?.toFixed(4) || '-'} , ${m.lng?.toFixed(4) || '-'}</div>
+      <div class="info">📂 ${escapeHtml(m.category)} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
+      <div class="actions">
+        <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${escapeJs(m.id)}')">✏️ تعديل كامل</button>
+        <button class="admin-btn success" onclick="window.openMerchantReport('${escapeJs(m.id)}')">📊 تقرير</button>
+        <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${escapeJs(m.id)}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
+        <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${escapeJs(m.id)}')">🔒 كلمة المرور</button>
+        <button class="admin-btn danger" onclick="window.delTrader('${escapeJs(m.id)}')">🗑️ حذف</button>
+      </div>
     </div>`;
   }).join('');
 }
-
-// فتح النافذة المنبثقة
-window.openAdminActionModal = function(id) {
-  const m = adminData.merchants.find(x => x.id === id);
-  if (!m) return;
-  currentAdminModalMerchantId = id;
-  
-  if($('admModalMerchantName')) $('admModalMerchantName').innerText = m.name;
-  
-  const btnFreeze = $('admModalFreezeBtn');
-  if (btnFreeze) {
-    if (m.frozen) {
-      btnFreeze.innerHTML = '☀️ تفعيل التاجر';
-      btnFreeze.style.background = '#10b981'; 
-    } else {
-      btnFreeze.innerHTML = '❄️ إيقاف التاجر';
-      btnFreeze.style.background = '#f59e0b'; 
-    }
-  }
-  if($('adminMerchantActionModal')) $('adminMerchantActionModal').style.display = 'flex';
-};
-
-window.closeAdminActionModal = function() {
-  if($('adminMerchantActionModal')) $('adminMerchantActionModal').style.display = 'none';
-  currentAdminModalMerchantId = null;
-};
-
-// زرار الإيقاف (المربوط بالنافذة)
-window.handleAdminFreeze = async function() {
-  if (!currentAdminModalMerchantId) return;
-  const m = adminData.merchants.find(x => x.id === currentAdminModalMerchantId);
-  if (!m) return;
-  
-  const newState = !m.frozen;
-  if (!confirm(هل أنت متأكد من ${newState ? 'إيقاف' : 'تفعيل'} التاجر (${m.name})؟)) return;
-
-  const btn = $('admModalFreezeBtn');
-  if(btn) { btn.innerHTML = '⏳ جاري...'; btn.disabled = true; }
-
-  try {
-    await freezeMerchant(m.id, newState); 
-    if(typeof toast === 'function') toast(تم ${newState ? 'الإيقاف' : 'التفعيل'} بنجاح ✅, 'success');
-    else alert(تم ${newState ? 'الإيقاف' : 'التفعيل'} بنجاح ✅);
-    
-    window.closeAdminActionModal();
-    await renderAdminTraders(); 
-  } catch (err) {
-    if(typeof toast === 'function') toast('❌ ' + err.message, 'error');
-    else alert('❌ ' + err.message);
-    if(btn) btn.disabled = false; 
-  }
-};
-
-// باقي أزرار النافذة
-window.admModalEdit = function() { 
-  window.closeAdminActionModal(); 
-  window.adminEditMerchantFull(currentAdminModalMerchantId); 
-};
-window.admModalReport = function() { 
-  window.closeAdminActionModal(); 
-  window.openMerchantReport(currentAdminModalMerchantId); 
-};
-window.admModalPass = function() { 
-  window.closeAdminActionModal(); 
-  window.adminChangePassMerchant(currentAdminModalMerchantId); 
-};
-window.admModalDelete = function() { 
-  window.closeAdminActionModal(); 
-  window.delTrader(currentAdminModalMerchantId); 
-};
 
 function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
