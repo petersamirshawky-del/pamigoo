@@ -2327,6 +2327,12 @@ async function delTrader(id) {
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
+// ============================================================
+// ✅ ADMIN CUSTOMERS (النسخة الجديدة)
+// ============================================================
+let currentAdminCustPhone = null;
+let currentAdminCustId = null;
+
 async function renderAdminCustomers() {
   adminData.customers = await getAllCustomers();
   const el = $('adminCustomersList');
@@ -2334,26 +2340,68 @@ async function renderAdminCustomers() {
   let list = adminData.customers;
 
   if (search) list = list.filter(c => (c.name || '').toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.email || '').toLowerCase().includes(search));
-  if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`; return; }
+  
+  if (!list.length) { 
+    el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`; 
+    return; 
+  }
 
-  el.innerHTML = list.map(c => `
-    <div class="admin-item">
-      <div class="head">
-        <span class="title">📱 ${escapeHtml(c.phone)}${c.name ? ' - ' + escapeHtml(c.name) : ''}</span>
-        <span class="active-badge">✅ نشط</span>
+  // عرض الاسم والرقم بس
+  el.innerHTML = list.map(c => {
+    return `
+      <div onclick="window.openAdminCustomerModal('${escapeJs(c.phone)}', '${escapeJs(c.id)}', '${escapeJs(c.name || 'بدون اسم')}')" style="background:#fff; padding:15px; border-radius:12px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center; cursor:pointer; box-shadow:0 2px 5px rgba(0,0,0,0.05); border-right:4px solid #1a2a6c;">
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span style="font-size:24px;">👤</span>
+          <div>
+            <strong style="color:#333; font-size:16px; display:block;">${escapeHtml(c.name || 'بدون اسم')}</strong>
+            <span style="color:#6b7280; font-size:12px;">📱 ${escapeHtml(c.phone)}</span>
+          </div>
+        </div>
       </div>
-      <div class="info">🏪 ${c.shops} تاجر | 💰 كسب: ${c.earned.toFixed(2)} | 💵 صرف: ${c.spent.toFixed(2)}</div>
-      <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + escapeHtml(c.email) : ''}</div>
-      <div class="actions">
-        <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${escapeJs(c.phone)}')">✏️ تعديل بيانات</button>
-        <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${escapeJs(c.id)}')">🔒 كلمة المرور</button>
-        <button class="admin-btn success" onclick="window.adminAdjustBal('${escapeJs(c.phone)}')">💰 رصيد</button>
-        <button class="admin-btn warning" onclick="window.adminResetBal('${escapeJs(c.phone)}')">🔄 تصفير</button>
-        <button class="admin-btn danger" onclick="window.adminDelCustomer('${escapeJs(c.phone)}')">🗑️ حذف</button>
-      </div>
-    </div>`).join('');
+    `;
+  }).join('');
 }
 
+// فتح النافذة المنبثقة
+window.openAdminCustomerModal = function(phone, id, name) {
+  currentAdminCustPhone = phone;
+  currentAdminCustId = id;
+  
+  if($('admModalCustomerName')) $('admModalCustomerName').innerText = name + ' - ' + phone;
+  if($('adminCustomerActionModal')) $('adminCustomerActionModal').style.display = 'flex';
+};
+
+window.closeAdminCustomerModal = function() {
+  if($('adminCustomerActionModal')) $('adminCustomerActionModal').style.display = 'none';
+  currentAdminCustPhone = null;
+  currentAdminCustId = null;
+};
+
+// ربط أزرار النافذة بالدوال القديمة بتاعتك عشان تشتغل زي ما هي
+window.admModalEditCust = function() { 
+  window.closeAdminCustomerModal(); 
+  window.adminEditCustomerFull(currentAdminCustPhone); 
+};
+
+window.admModalPassCust = function() { 
+  window.closeAdminCustomerModal(); 
+  window.adminChangePassCustomer(currentAdminCustId); 
+};
+
+window.admModalBalCust = function() { 
+  window.closeAdminCustomerModal(); 
+  window.adminAdjustBal(currentAdminCustPhone); 
+};
+
+window.admModalResetCust = function() { 
+  window.closeAdminCustomerModal(); 
+  window.adminResetBal(currentAdminCustPhone); 
+};
+
+window.admModalDelCust = function() { 
+  window.closeAdminCustomerModal(); 
+  window.adminDelCustomer(currentAdminCustPhone); 
+};
 async function adminEditCustomerFull(phone) {
   const c = adminData.customers.find(x => x.phone === phone);
   if (!c) return;
@@ -3466,5 +3514,6 @@ window.onOfferTypeChange = function(value) {
   else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
+
 
 
