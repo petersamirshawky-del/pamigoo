@@ -120,7 +120,7 @@ async function loadMerchants() {
   try {
     const [merchantsResult, offersResult, ratingsResult] = await Promise.all([
       supabase.from('merchants').select('*').eq('frozen', false),
-      supabase.from('offers').select('*').limit(1000), // ✅ زودنا من 50 لـ 1000
+      supabase.from('offers').select('*').limit(1000),
       supabase.from('ratings').select('merchant_id, stars')
     ]);
 
@@ -143,10 +143,13 @@ async function loadMerchants() {
     });
 
     const merchantMap = new Map(merchantsData.map(m => [m.id, m]));
-    allOffers = allOffers.map(o => ({
-      ...o,
-      merchants: merchantMap.get(o.merchant_id) || {}
-    }));
+    
+    allOffers = allOffers
+      .map(o => ({
+        ...o,
+        merchants: merchantMap.get(o.merchant_id) || null
+      }))
+      .filter(o => o.merchants !== null); 
 
     return merchantsData.map(m => ({
       ...m,
@@ -3463,4 +3466,5 @@ window.onOfferTypeChange = function(value) {
   else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
+
 
