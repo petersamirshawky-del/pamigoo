@@ -35,6 +35,12 @@
     .noon-discount-circle { position: absolute; top: 10px; right: 10px; background: #ef4444; color: #fff; width: 45px; height: 45px; border-radius: 50%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 13px; font-weight: 800; box-shadow: 0 2px 6px rgba(239,68,68,0.4); transform: rotate(-10deg); border: 2px solid #fff; z-index: 2; }
     .noon-merchant { font-size: 11px; color: #6b7280; display: flex; align-items: center; gap: 5px; margin-top: auto; margin-bottom: 8px; }
     .noon-cashback { background: #d1fae5; color: #065f46; font-size: 11px; padding: 4px 8px; border-radius: 6px; display: inline-block; font-weight: 700; align-self: flex-start; }
+
+    /* ✅ تنسيق خاص لقائمة التجار في الأدمن */
+    .admin-merchant-row { background: #fff; padding: 15px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.05); cursor: pointer; border-right: 4px solid #1a2a6c; margin-bottom: 8px; transition: 0.2s; }
+    .admin-merchant-row:active { transform: scale(0.98); }
+    .adm-status-active { background: #d1fae5; color: #065f46; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; }
+    .adm-status-frozen { background: #fee2e2; color: #991b1b; padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: bold; }
   </style>
 </head>
 <body>
@@ -1066,6 +1072,23 @@
         <button onclick="window.closeEditOfferModal()" style="flex:1;background:#95a5a6">❌ إلغاء</button>
       </div>
       <div id="editOfferResult" style="margin-top:8px;font-weight:bold;text-align:center"></div>
+    </div>
+  </div>
+
+  <!-- ✅ النافذة المنبثقة الجديدة الخاصة بإجراءات الأدمن على التاجر -->
+  <div class="modal-overlay" id="adminMerchantActionModal" style="display:none; z-index: 10000;" onclick="window.closeAdminMerchantModal(event)">
+    <div class="modal-box" onclick="event.stopPropagation()" style="max-width:380px; text-align:center; padding: 24px 20px;">
+      <button class="close-btn" onclick="window.closeAdminMerchantModal()">✕</button>
+      
+      <h3 id="admModalMerchantName" style="margin-bottom: 24px; color: var(--primary); font-size: 20px;">اسم التاجر</h3>
+      
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        <button onclick="window.handleAdminEdit()" style="background: #1a2a6c; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">✏️ تعديل كامل</button>
+        <button onclick="window.handleAdminReport()" style="background: #10b981; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">📊 تقرير</button>
+        <button onclick="window.handleAdminFreeze()" id="admModalFreezeBtn" style="background: #f59e0b; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">❄️ إيقاف</button>
+        <button onclick="window.handleAdminPassword()" style="background: #8b5cf6; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🔒 كلمة المرور</button>
+        <button onclick="window.handleAdminDelete()" style="background: #ef4444; color: #fff; padding: 14px; border-radius: 10px; border: none; font-size: 16px; font-weight: bold; cursor: pointer;">🗑️ حذف</button>
+      </div>
     </div>
   </div>
 
