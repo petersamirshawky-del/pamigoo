@@ -3500,73 +3500,155 @@ if (!document.getElementById('pamigoPolishStyle')) {
     const polishStyle = document.createElement('style');
     polishStyle.id = 'pamigoPolishStyle';
     polishStyle.textContent = `
+      :root {
+        --pm-navy: #0f172a;
+        --pm-indigo: #1e3a8a;
+        --pm-accent: #f97316;
+        --pm-accent-2: #ea580c;
+        --pm-bg: #f1f5f9;
+        --pm-card: #ffffff;
+        --pm-text: #0f172a;
+        --pm-muted: #64748b;
+      }
+
+      body {
+        background: var(--pm-bg) !important;
+        color: var(--pm-text) !important;
+      }
+
+      header, .header, .top-bar, .app-header {
+        background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 65%, #2563eb 100%) !important;
+        color: #fff !important;
+        border-bottom-left-radius: 22px !important;
+        border-bottom-right-radius: 22px !important;
+        box-shadow: 0 10px 25px rgba(15, 23, 42, 0.18) !important;
+      }
+
       #mainTabs {
-        display: flex;
-        gap: 6px;
-        overflow-x: auto;
+        display: flex !important;
+        gap: 8px !important;
+        overflow-x: auto !important;
         scrollbar-width: none;
-        padding: 6px 8px;
+        padding: 10px 12px !important;
+        background: #ffffff !important;
+        border-radius: 18px !important;
+        margin: 10px 12px !important;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
         -webkit-overflow-scrolling: touch;
       }
       #mainTabs::-webkit-scrollbar { display: none; }
       #mainTabs .tab-btn {
-        flex-shrink: 0;
-        border-radius: 999px;
-        font-weight: 700;
-        transition: all 0.18s ease;
-      }
-      .pamigo-store-card {
-        border-radius: 16px !important;
-        padding: 12px 14px !important;
-        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05) !important;
-        border: 1px solid rgba(15, 23, 42, 0.06);
-        transition: transform 0.16s ease, box-shadow 0.16s ease !important;
-      }
-      .pamigo-store-card:active {
-        transform: scale(0.99);
-      }
-      .pamigo-store-icon {
-        width: 52px !important;
-        height: 52px !important;
-        border-radius: 14px !important;
-        flex-shrink: 0;
-      }
-      .pamigo-subcats {
-        font-size: 11px;
-        color: #7c3aed;
-        margin-top: 3px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-      }
-      .pamigo-store-meta {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        margin-top: 5px;
-        font-size: 11px;
-      }
-      .pamigo-delivery-tag {
-        background: #ecfdf5;
-        color: #047857;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-weight: 700;
-      }
-      .pamigo-rating-tag {
-        color: #d97706;
-        font-weight: 700;
-      }
-      .pamigo-rate-badge {
+        flex-shrink: 0 !important;
         border-radius: 12px !important;
-        min-width: 52px;
-        text-align: center;
+        padding: 9px 15px !important;
         font-weight: 800 !important;
-        flex-shrink: 0;
+        font-size: 13px !important;
+        border: none !important;
+        background: #f8fafc !important;
+        color: #475569 !important;
+        transition: all 0.2s ease !important;
+      }
+      #mainTabs .tab-btn.active {
+        background: linear-gradient(135deg, #f97316, #ea580c) !important;
+        color: #ffffff !important;
+        box-shadow: 0 6px 14px rgba(249, 115, 22, 0.35) !important;
+        transform: translateY(-1px);
+      }
+
+      .card, .admin-item {
+        background: var(--pm-card) !important;
+        border-radius: 18px !important;
+        border: 1px solid rgba(226, 232, 240, 0.9) !important;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05) !important;
+      }
+
+      .store-item, .pamigo-store-card {
+        background: #ffffff !important;
+        border-radius: 18px !important;
+        padding: 14px 16px !important;
+        margin-bottom: 12px !important;
+        border: 1px solid #e2e8f0 !important;
+        border-right: 5px solid #2563eb !important;
+        box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06) !important;
+        transition: transform 0.18s ease, box-shadow 0.18s ease !important;
+      }
+      .store-item:hover, .pamigo-store-card:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 12px 24px rgba(15, 23, 42, 0.1) !important;
+      }
+      .store-item .icon, .pamigo-store-icon {
+        width: 56px !important;
+        height: 56px !important;
+        border-radius: 16px !important;
+        background: linear-gradient(135deg, #eff6ff, #dbeafe) !important;
+        box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.15);
+      }
+      .store-item .badge, .pamigo-rate-badge {
+        background: linear-gradient(135deg, #10b981, #059669) !important;
+        color: #fff !important;
+        border-radius: 14px !important;
+        padding: 8px 12px !important;
+        font-size: 14px !important;
+        font-weight: 900 !important;
+        box-shadow: 0 4px 10px rgba(16, 185, 129, 0.28) !important;
+      }
+
+      .noon-card {
+        background: #ffffff !important;
+        border-radius: 18px !important;
+        border: 1px solid #e2e8f0 !important;
+        box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06) !important;
+        overflow: hidden !important;
+      }
+      .noon-discount-circle {
+        background: linear-gradient(135deg, #ef4444, #dc2626) !important;
+        color: #fff !important;
+        font-weight: 900 !important;
+        box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
+      }
+      .noon-cashback {
+        background: linear-gradient(135deg, #ecfdf5, #d1fae5) !important;
+        color: #065f46 !important;
+        border: 1px solid #a7f3d0 !important;
+        border-radius: 10px !important;
+        font-weight: 800 !important;
+      }
+
+      .category-chip {
+        border-radius: 999px !important;
+        padding: 7px 14px !important;
+        font-weight: 700 !important;
+        border: 1px solid #cbd5e1 !important;
+        background: #ffffff !important;
+        color: #334155 !important;
+        transition: all 0.15s ease !important;
+      }
+      .category-chip.active {
+        background: linear-gradient(135deg, #1e3a8a, #2563eb) !important;
+        color: #ffffff !important;
+        border-color: transparent !important;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3) !important;
+      }
+
+      input[type="text"], input[type="number"], input[type="tel"], input[type="email"], input[type="password"], select, textarea {
+        border-radius: 14px !important;
+        border: 1.5px solid #cbd5e1 !important;
+        background: #ffffff !important;
+        transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+      }
+      input:focus, select:focus, textarea:focus {
+        outline: none !important;
+        border-color: #2563eb !important;
+        box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+      }
+
+      .modal-overlay {
+        backdrop-filter: blur(4px);
       }
       .modal-overlay .modal-box {
-        border-radius: 20px !important;
-        box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22) !important;
+        border-radius: 22px !important;
+        border: 1px solid #e2e8f0 !important;
+        box-shadow: 0 24px 48px rgba(15, 23, 42, 0.25) !important;
       }
     `;
     document.head.appendChild(polishStyle);
