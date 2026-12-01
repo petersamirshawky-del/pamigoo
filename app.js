@@ -3542,25 +3542,29 @@ header, .header, .top-bar, .app-header {
         font-weight: 700 !important;
         backdrop-filter: blur(6px);
       }
-      #mainTabs {
+#mainTabs, .tabs, .nav-tabs, div:has(> .tab-btn) {
         display: flex !important;
+        flex-wrap: nowrap !important;
         gap: 8px !important;
         overflow-x: auto !important;
         scrollbar-width: none;
-        padding: 10px 12px !important;
+        padding: 8px 10px !important;
         background: #ffffff !important;
         border-radius: 18px !important;
-        margin: 10px 12px !important;
+        margin: 8px 12px !important;
         box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
         -webkit-overflow-scrolling: touch;
       }
-      #mainTabs::-webkit-scrollbar { display: none; }
-      #mainTabs .tab-btn {
+      #mainTabs::-webkit-scrollbar, .tabs::-webkit-scrollbar, .nav-tabs::-webkit-scrollbar, div:has(> .tab-btn)::-webkit-scrollbar {
+        display: none;
+      }
+      .tab-btn {
         flex-shrink: 0 !important;
+        white-space: nowrap !important;
         border-radius: 12px !important;
-        padding: 9px 15px !important;
+        padding: 8px 14px !important;
         font-weight: 800 !important;
-        font-size: 13px !important;
+        font-size: 12.5px !important;
         border: none !important;
         background: #f8fafc !important;
         color: #475569 !important;
@@ -3673,19 +3677,20 @@ header, .header, .top-bar, .app-header {
         border-color: transparent !important;
         box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28) !important;
       }
-      #categoriesFilter, .categories-list, .category-chips {
+div:has(> .category-chip) {
         display: flex !important;
         flex-wrap: nowrap !important;
         overflow-x: auto !important;
         gap: 6px !important;
-        padding: 4px 2px 8px !important;
+        padding: 4px 2px 6px !important;
         scrollbar-width: none;
         -webkit-overflow-scrolling: touch;
       }
-      #categoriesFilter::-webkit-scrollbar,
-      .categories-list::-webkit-scrollbar,
-      .category-chips::-webkit-scrollbar {
+      div:has(> .category-chip)::-webkit-scrollbar {
         display: none;
+      }
+      .category-chip {
+        white-space: nowrap !important;
       }
       input[type="range"] {
         accent-color: #2563eb !important;
