@@ -2275,11 +2275,42 @@ window.handleAdminFreeze = async function() {
   }
 };
 
-window.admModalEdit = function() { window.closeAdminActionModal(); window.adminEditMerchantFull(currentAdminModalMerchantId); };
-window.admModalReport = function() { window.closeAdminActionModal(); window.openMerchantReport(currentAdminModalMerchantId); };
-window.admModalPass = function() { window.closeAdminActionModal(); window.adminChangePassMerchant(currentAdminModalMerchantId); };
-window.admModalDelete = function() { window.closeAdminActionModal(); window.delTrader(currentAdminModalMerchantId); };
+// ✅ ربط أزرار النافذة بالدوال القديمة بطريقة آمنة
+window.admModalEdit = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.adminEditMerchantFull === 'function') {
+    window.adminEditMerchantFull(currentAdminModalMerchantId); 
+  } else {
+    alert('دالة التعديل غير متوفرة في الكود');
+  }
+};
 
+window.admModalReport = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.openMerchantReport === 'function') {
+    window.openMerchantReport(currentAdminModalMerchantId); 
+  } else {
+    alert('دالة التقرير غير متوفرة في الكود');
+  }
+};
+
+window.admModalPass = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.adminChangePassMerchant === 'function') {
+    window.adminChangePassMerchant(currentAdminModalMerchantId); 
+  } else {
+    alert('دالة كلمة المرور غير متوفرة في الكود');
+  }
+};
+
+window.admModalDelete = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.delTrader === 'function') {
+    window.delTrader(currentAdminModalMerchantId); 
+  } else {
+    alert('دالة الحذف غير متوفرة في الكود');
+  }
+};
 function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
