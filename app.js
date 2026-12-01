@@ -3655,20 +3655,41 @@ header, .header, .top-bar, .app-header {
         font-weight: 800 !important;
       }
 
+/* ضغط وتنظيم الفلاتر ونطاق البحث والتصنيفات */
       .category-chip {
         border-radius: 999px !important;
-        padding: 7px 14px !important;
+        padding: 5px 11px !important;
+        font-size: 12px !important;
         font-weight: 700 !important;
         border: 1px solid #cbd5e1 !important;
         background: #ffffff !important;
         color: #334155 !important;
         transition: all 0.15s ease !important;
+        flex-shrink: 0 !important;
       }
       .category-chip.active {
         background: linear-gradient(135deg, #1e3a8a, #2563eb) !important;
         color: #ffffff !important;
         border-color: transparent !important;
-        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3) !important;
+        box-shadow: 0 3px 10px rgba(37, 99, 235, 0.28) !important;
+      }
+      #categoriesFilter, .categories-list, .category-chips {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        gap: 6px !important;
+        padding: 4px 2px 8px !important;
+        scrollbar-width: none;
+        -webkit-overflow-scrolling: touch;
+      }
+      #categoriesFilter::-webkit-scrollbar,
+      .categories-list::-webkit-scrollbar,
+      .category-chips::-webkit-scrollbar {
+        display: none;
+      }
+      input[type="range"] {
+        accent-color: #2563eb !important;
+        height: 6px !important;
       }
 
       input[type="text"], input[type="number"], input[type="tel"], input[type="email"], input[type="password"], select, textarea {
