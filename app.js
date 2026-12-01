@@ -3544,31 +3544,34 @@ header, .header, .top-bar, .app-header {
       }
 #mainTabs, .tabs, .nav-tabs, div:has(> .tab-btn) {
         display: flex !important;
-        flex-wrap: nowrap !important;
-        gap: 8px !important;
-        overflow-x: auto !important;
-        scrollbar-width: none;
+        flex-wrap: wrap !important;
+        justify-content: center !important;
+        gap: 6px !important;
+        overflow: visible !important;
         padding: 8px 10px !important;
         background: #ffffff !important;
         border-radius: 18px !important;
         margin: 8px 12px !important;
         box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
-        -webkit-overflow-scrolling: touch;
-      }
-      #mainTabs::-webkit-scrollbar, .tabs::-webkit-scrollbar, .nav-tabs::-webkit-scrollbar, div:has(> .tab-btn)::-webkit-scrollbar {
-        display: none;
       }
       .tab-btn {
-        flex-shrink: 0 !important;
+        flex: 1 1 auto !important;
+        min-width: 78px !important;
         white-space: nowrap !important;
         border-radius: 12px !important;
-        padding: 8px 14px !important;
+        padding: 7px 10px !important;
         font-weight: 800 !important;
-        font-size: 12.5px !important;
-        border: none !important;
+        font-size: 12px !important;
+        border: 1px solid #e2e8f0 !important;
         background: #f8fafc !important;
         color: #475569 !important;
         transition: all 0.2s ease !important;
+      }
+      .tab-btn.active {
+        background: linear-gradient(135deg, #f97316, #ea580c) !important;
+        color: #ffffff !important;
+        border-color: transparent !important;
+        box-shadow: 0 5px 12px rgba(249, 115, 22, 0.32) !important;
       }
       #mainTabs .tab-btn.active {
         background: linear-gradient(135deg, #f97316, #ea580c) !important;
@@ -3679,18 +3682,15 @@ header, .header, .top-bar, .app-header {
       }
 div:has(> .category-chip) {
         display: flex !important;
-        flex-wrap: nowrap !important;
-        overflow-x: auto !important;
+        flex-wrap: wrap !important;
         gap: 6px !important;
         padding: 4px 2px 6px !important;
-        scrollbar-width: none;
-        -webkit-overflow-scrolling: touch;
-      }
-      div:has(> .category-chip)::-webkit-scrollbar {
-        display: none;
+        overflow: visible !important;
       }
       .category-chip {
         white-space: nowrap !important;
+        padding: 5px 10px !important;
+        font-size: 11.5px !important;
       }
       input[type="range"] {
         accent-color: #2563eb !important;
