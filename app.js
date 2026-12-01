@@ -2225,6 +2225,11 @@ async function renderAdminTraders() {
   }).join('');
 }
 
+// ============================================================
+// ✅ نافذة إجراءات التاجر (تعديل، تقرير، إيقاف، كلمة المرور، حذف)
+// ============================================================
+let currentAdminModalMerchantId = null;
+
 window.openAdminActionModal = function(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
@@ -2236,10 +2241,10 @@ window.openAdminActionModal = function(id) {
   if (btnFreeze) {
     if (m.frozen) {
       btnFreeze.innerHTML = '☀️ تفعيل التاجر';
-      btnFreeze.style.background = '#10b981'; 
+      btnFreeze.style.background = '#10b981'; // أخضر
     } else {
       btnFreeze.innerHTML = '❄️ إيقاف التاجر';
-      btnFreeze.style.background = '#f59e0b'; 
+      btnFreeze.style.background = '#f59e0b'; // برتقالي
     }
   }
   if($('adminMerchantActionModal')) $('adminMerchantActionModal').style.display = 'flex';
@@ -2250,6 +2255,7 @@ window.closeAdminActionModal = function() {
   currentAdminModalMerchantId = null;
 };
 
+// 1. زرار الإيقاف والتفعيل
 window.handleAdminFreeze = async function() {
   if (!currentAdminModalMerchantId) return;
   const m = adminData.merchants.find(x => x.id === currentAdminModalMerchantId);
@@ -2267,7 +2273,8 @@ window.handleAdminFreeze = async function() {
     else alert(`تم ${newState ? 'الإيقاف' : 'التفعيل'} بنجاح ✅`);
     
     window.closeAdminActionModal();
-    await renderAdminTraders(); 
+    await renderAdminTraders(); // تحديث قائمة الأدمن
+    await refreshData(); // ✅ تحديث الواجهة الرئيسية عشان العروض تختفي/تظهر فوراً
   } catch (err) {
     if(typeof toast === 'function') toast('❌ ' + err.message, 'error');
     else alert('❌ ' + err.message);
@@ -2275,10 +2282,49 @@ window.handleAdminFreeze = async function() {
   }
 };
 
-window.admModalEdit = function() { window.closeAdminActionModal(); window.adminEditMerchantFull(currentAdminModalMerchantId); };
-window.admModalReport = function() { window.closeAdminActionModal(); window.openMerchantReport(currentAdminModalMerchantId); };
-window.admModalPass = function() { window.closeAdminActionModal(); window.adminChangePassMerchant(currentAdminModalMerchantId); };
-window.admModalDelete = function() { window.closeAdminActionModal(); window.delTrader(currentAdminModalMerchantId); };
+// 2. زرار التعديل الكامل
+window.admModalEdit = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.adminEditMerchantFull === 'function') {
+    window.adminEditMerchantFull(currentAdminModalMerchantId); 
+  } else {
+    alert('❌ دالة التعديل غير موجودة (تأكد من الكود القديم)');
+  }
+};
+
+// 3. زرار التقرير
+window.admModalReport = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.openMerchantReport === 'function') {
+    window.openMerchantReport(currentAdminModalMerchantId); 
+  } else {
+    alert('❌ دالة التقرير غير موجودة (تأكد من الكود القديم)');
+  }
+};
+
+// 4. زرار كلمة المرور
+window.admModalPass = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.adminChangePassMerchant === 'function') {
+    window.adminChangePassMerchant(currentAdminModalMerchantId); 
+  } else {
+    alert('❌ دالة كلمة المرور غير موجودة');
+  }
+};
+
+// 5. زرار الحذف
+window.admModalDelete = function() { 
+  window.closeAdminActionModal(); 
+  if (typeof window.delTrader === 'function') {
+    window.delTrader(currentAdminModalMerchantId); 
+  } else {
+    alert('❌ دالة الحذف غير موجودة');
+  }
+};
+
+// ============================================================
+// الدوال الأساسية اللي الزراير بتستدعيها
+// ============================================================
 
 function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
@@ -2304,6 +2350,7 @@ function adminEditMerchantFull(id) {
   $('editTraderForm').style.display = 'block';
   $('editTraderForm').scrollIntoView({ behavior: 'smooth' });
 }
+window.adminEditMerchantFull = adminEditMerchantFull; // تصدير الدالة للـ window
 
 async function adminChangePassMerchant(merchantId) {
   const m = adminData.merchants.find(x => x.id === merchantId);
@@ -2313,20 +2360,30 @@ async function adminChangePassMerchant(merchantId) {
   try { await adminChangePassword(m.owner_id, newPass); toast('✅ تم تغيير كلمة المرور', 'success'); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
+window.adminChangePassMerchant = adminChangePassMerchant;
 
 async function toggleFreeze(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
-  try { await freezeMerchant(id, !m.frozen); renderAdminTraders(); }
+  try { 
+    await freezeMerchant(id, !m.frozen); 
+    await renderAdminTraders(); 
+    await refreshData(); // تحديث الواجهة
+  }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
+window.toggleFreeze = toggleFreeze;
 
 async function delTrader(id) {
   if (!confirm('متأكد من الحذف؟')) return;
-  try { await deleteMerchant(id); renderAdminTraders(); }
+  try { 
+    await deleteMerchant(id); 
+    await renderAdminTraders(); 
+    await refreshData(); // تحديث الواجهة عشان عروض التاجر تختفي
+  }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
-
+window.delTrader = delTrader;
 // ============================================================
 // ✅ ADMIN CUSTOMERS (النسخة الجديدة)
 // ============================================================
