@@ -3497,15 +3497,4 @@ window.onOfferTypeChange = function(value) {
   else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
-window.toggleTraderDetails = function(id) {
-  const el = document.getElementById(id);
-  if (el) {
-    el.style.display = el.style.display === 'none' ? 'block' : 'none';
-  }
-};
-window.toggleCustomerDetails = function(id) {
-  const el = document.getElementById(id);
-  if (el) {
-    el.style.display = el.style.display === 'none' ? 'block' : 'none';
-  }
-};
+
