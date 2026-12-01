@@ -2200,33 +2200,36 @@ async function renderAdminTraders() {
   const el = $('adminTradersList');
   const search = ($('adminTraderSearch')?.value || '').trim().toLowerCase();
   let list = adminData.merchants;
-
   if (search) list = list.filter(m => (m.name || '').toLowerCase().includes(search) || (m.phone || '').includes(search) || (m.bank_code || '').toLowerCase().includes(search));
   if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>`; return; }
-
+  
   el.innerHTML = list.map(m => {
     const rate = m.cashback_rate || 15;
     const logo = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle">` : escapeHtml(m.icon || '🏪');
     const typeBadge = m.merchant_type === 'warehouse' ? '📦' : (m.merchant_type === 'both' ? '🔄' : '🏪');
+    const detailsId = `trader-details-${escapeHtml(m.id)}`;
+    
     return `<div class="admin-item">
-      <div class="head">
-        <span class="title">${logo} ${escapeHtml(m.name)} ${typeBadge}</span>
+      <div class="head" onclick="window.toggleTraderDetails('${escapeJs(detailsId)}')" style="cursor:pointer; user-select:none; display:flex; justify-content:space-between; align-items:center;">
+        <span class="title">${logo} ${escapeHtml(m.name)} ${typeBadge} <span style="font-size:12px; color:#6b7280;">▼</span></span>
         ${m.frozen ? '<span class="frozen-badge">❄️ موقوف</span>' : '<span class="active-badge">✅ نشط</span>'}
       </div>
-      <div class="info">🔑 ${escapeHtml(m.bank_code)} | 📱 ${escapeHtml(m.phone || '-')} | 💰 ${rate}%</div>
-      <div class="info">📍 ${m.lat?.toFixed(4) || '-'} , ${m.lng?.toFixed(4) || '-'}</div>
-      <div class="info">📂 ${escapeHtml(m.category)} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
-      <div class="actions">
-        <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${escapeJs(m.id)}')">✏️ تعديل كامل</button>
-        <button class="admin-btn success" onclick="window.openMerchantReport('${escapeJs(m.id)}')">📊 تقرير</button>
-        <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${escapeJs(m.id)}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
-        <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${escapeJs(m.id)}')">🔒 كلمة المرور</button>
-        <button class="admin-btn danger" onclick="window.delTrader('${escapeJs(m.id)}')">🗑️ حذف</button>
+      
+      <div id="${detailsId}" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid #eee;">
+        <div class="info">🔑 ${escapeHtml(m.bank_code)} | 📱 ${escapeHtml(m.phone || '-')} | 💰 ${rate}%</div>
+        <div class="info">📍 ${m.lat?.toFixed(4) || '-'} , ${m.lng?.toFixed(4) || '-'}</div>
+        <div class="info">📂 ${escapeHtml(m.category)} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
+        <div class="actions" style="margin-top:10px;">
+          <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${escapeJs(m.id)}')">✏️ تعديل كامل</button>
+          <button class="admin-btn success" onclick="window.openMerchantReport('${escapeJs(m.id)}')">📊 تقرير</button>
+          <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${escapeJs(m.id)}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
+          <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${escapeJs(m.id)}')">🔒 كلمة المرور</button>
+          <button class="admin-btn danger" onclick="window.delTrader('${escapeJs(m.id)}')">🗑️ حذف</button>
+        </div>
       </div>
     </div>`;
   }).join('');
 }
-
 function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
@@ -3412,4 +3415,10 @@ window.onOfferTypeChange = function(value) {
   if (value === 'percent') { percentWrap.style.display = 'block'; customWrap.style.display = 'none'; }
   else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
+};
+window.toggleTraderDetails = function(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  }
 };
