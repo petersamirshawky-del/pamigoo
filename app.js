@@ -386,14 +386,13 @@ function renderTopDeals() {
   const el = $('dealsScroll');
   if (!el) return;
   if (!sorted.length) { el.innerHTML = ''; return; }
-
   el.innerHTML = sorted.map(o => {
     const m = o.merchants || {};
-    const imgSrc = o.image_url ? o.image_url : 'https://ui-avatars.com/api/?name=' + encodeURIComponent(o.title || 'عرض') + '&background=f3f4f6&color=6b7280&size=200';
+    const imgSrc = getOfferPhoto(o);
     return `
       <div class="noon-card" style="min-width:160px;width:160px" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')">
         <div class="noon-discount-circle" style="width:35px;height:35px;font-size:11px">${escapeHtml(o.discount)}</div>
-        <img src="${escapeHtml(imgSrc)}" style="height:120px" alt="${escapeHtml(o.title)}" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
+        <img src="${escapeHtml(imgSrc)}" style="height:120px" alt="${escapeHtml(o.title)}" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=600&q=75'">
         <div class="noon-body" style="padding:8px">
           <h4 class="noon-title" style="font-size:12px;height:32px">${escapeHtml(o.title)}</h4>
           <div class="noon-merchant" style="margin-bottom:4px">
@@ -409,36 +408,31 @@ function renderOffersGrid() {
   let list = [...allOffers];
   const el = $('offersGrid');
   if (!el) return;
-
   if (!offersCategories.includes('all')) list = list.filter(o => o.category && offersCategories.includes(o.category));
   if (offersSubCategories.length > 0) list = list.filter(o => o.sub_category && offersSubCategories.includes(o.sub_category));
-
   if (!list.length) {
     const isMerchant = currentProfile && currentProfile.role === 'merchant';
     const addOfferBtn = isMerchant ? `<button onclick="window.switchTab('dashboard')" style="background:#ff6b35;color:#fff;border:none;padding:12px 24px;border-radius:30px;font-weight:600;cursor:pointer;margin-top:15px">➕ أضف عرضك</button>` : '';
     el.innerHTML = `<div style="text-align:center;padding:40px;color:#6b7280;grid-column:1/-1"><div style="font-size:48px;margin-bottom:10px">🎁</div><p style="margin-bottom:15px;font-weight:600">لا توجد عروض حالياً في هذا القسم</p>${addOfferBtn}</div>`;
     return;
   }
-
   const displayList = list.slice(0, offersDisplayCount);
   const hasMore = list.length > offersDisplayCount;
-
- el.innerHTML = displayList.map(o => {
+  el.innerHTML = displayList.map(o => {
     const m = o.merchants || {};
     const rate = m.cashback_rate || 15;
     const tier = getTier(rate);
-    const imgSrc = o.image_url ? o.image_url : 'https://ui-avatars.com/api/?name=' + encodeURIComponent(o.title || 'عرض') + '&background=f3f4f6&color=6b7280&size=200';
+    const imgSrc = getOfferPhoto(o);
     const logoHtml = m.logo_url
       ? `<img src="${escapeHtml(m.logo_url)}" style="width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0">`
       : `<span style="font-size:14px;flex-shrink:0">${escapeHtml(m.icon || '🏪')}</span>`;
     const priceHtml = o.price
       ? `<div style="font-size:15px;font-weight:800;color:#059669;margin-bottom:6px;display:flex;align-items:center;gap:4px"><span>💰</span><span>${parseFloat(o.price).toFixed(2)} ج</span></div>`
       : `<div style="font-size:12px;color:#6b7280;margin-bottom:6px">🏷️ عرض خاص</div>`;
-
     return `
       <div class="noon-card" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')" style="border-radius:16px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,0.06);transition:transform 0.18s ease,box-shadow 0.18s ease;">
         <div class="noon-discount-circle" style="box-shadow:0 3px 10px rgba(0,0,0,0.18);"><span>${escapeHtml(o.discount)}</span></div>
-        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(o.title)}" style="width:100%;height:145px;object-fit:cover;display:block" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
+        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(o.title)}" style="width:100%;height:145px;object-fit:cover;display:block" onerror="this.onerror=null;this.src='https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=600&q=75'">
         <div class="noon-body" style="padding:10px 12px;">
           <h4 class="noon-title" style="font-size:13px;line-height:1.45;height:38px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:6px;">${escapeHtml(o.title)}</h4>
           ${priceHtml}
@@ -452,8 +446,6 @@ function renderOffersGrid() {
       </div>
     `;
   }).join('');
-
-  // ✅ التعديل: بدل innerHTML += استخدمنا insertAdjacentHTML
   if (hasMore) {
     el.insertAdjacentHTML('beforeend', `
       <div style="grid-column: 1 / -1; text-align: center; margin-top: 15px; margin-bottom: 25px;">
