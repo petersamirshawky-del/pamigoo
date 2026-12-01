@@ -2195,6 +2195,8 @@ async function renderAdminDashboard() {
   $('admOffers').innerText = s.offersCount;
 }
 
+let selectedAdminMerchantId = null;
+
 async function renderAdminTraders() {
   adminData.merchants = await getAllMerchants();
   const el = $('adminTradersList');
@@ -2202,34 +2204,69 @@ async function renderAdminTraders() {
   let list = adminData.merchants;
   if (search) list = list.filter(m => (m.name || '').toLowerCase().includes(search) || (m.phone || '').includes(search) || (m.bank_code || '').toLowerCase().includes(search));
   if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>`; return; }
-  
+
   el.innerHTML = list.map(m => {
-    const rate = m.cashback_rate || 15;
-    const logo = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle">` : escapeHtml(m.icon || '🏪');
+    const logo = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:30px;height:30px;object-fit:cover;border-radius:8px;vertical-align:middle">` : escapeHtml(m.icon || '🏪');
     const typeBadge = m.merchant_type === 'warehouse' ? '📦' : (m.merchant_type === 'both' ? '🔄' : '🏪');
-    const detailsId = `trader-details-${escapeHtml(m.id)}`;
-    
-    return `<div class="admin-item">
-      <div class="head" onclick="window.toggleTraderDetails('${escapeJs(detailsId)}')" style="cursor:pointer; user-select:none; display:flex; justify-content:space-between; align-items:center;">
-        <span class="title">${logo} ${escapeHtml(m.name)} ${typeBadge} <span style="font-size:12px; color:#6b7280;">▼</span></span>
+    return `<div class="admin-item" style="padding:12px 14px;">
+      <div class="head" style="margin-bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span class="title" onclick="window.openAdminMerchantModal('${escapeJs(m.id)}')" style="cursor:pointer;text-decoration:underline;text-underline-offset:4px;">
+          ${logo} ${escapeHtml(m.name)} ${typeBadge}
+        </span>
         ${m.frozen ? '<span class="frozen-badge">❄️ موقوف</span>' : '<span class="active-badge">✅ نشط</span>'}
-      </div>
-      
-      <div id="${detailsId}" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid #eee;">
-        <div class="info">🔑 ${escapeHtml(m.bank_code)} | 📱 ${escapeHtml(m.phone || '-')} | 💰 ${rate}%</div>
-        <div class="info">📍 ${m.lat?.toFixed(4) || '-'} , ${m.lng?.toFixed(4) || '-'}</div>
-        <div class="info">📂 ${escapeHtml(m.category)} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
-        <div class="actions" style="margin-top:10px;">
-          <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${escapeJs(m.id)}')">✏️ تعديل كامل</button>
-          <button class="admin-btn success" onclick="window.openMerchantReport('${escapeJs(m.id)}')">📊 تقرير</button>
-          <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${escapeJs(m.id)}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
-          <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${escapeJs(m.id)}')">🔒 كلمة المرور</button>
-          <button class="admin-btn danger" onclick="window.delTrader('${escapeJs(m.id)}')">🗑️ حذف</button>
-        </div>
       </div>
     </div>`;
   }).join('');
 }
+
+window.openAdminMerchantModal = function(merchantId) {
+  const m = adminData.merchants.find(x => x.id === merchantId);
+  if (!m) return;
+  selectedAdminMerchantId = m.id;
+  $('admModalMerchantName').innerText = m.name || 'تاجر';
+  const freezeBtn = $('admModalFreezeBtn');
+  if (freezeBtn) freezeBtn.innerText = m.frozen ? '✅ إلغاء الإيقاف' : '❄️ إيقاف';
+  const modal = $('adminMerchantActionModal');
+  if (modal) { modal.style.display = 'flex'; modal.classList.add('active'); }
+};
+
+window.closeAdminActionModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('adminMerchantActionModal');
+  if (modal) { modal.classList.remove('active'); modal.style.display = 'none'; }
+  selectedAdminMerchantId = null;
+};
+
+window.admModalEdit = function() {
+  const id = selectedAdminMerchantId;
+  window.closeAdminActionModal();
+  if (id) adminEditMerchantFull(id);
+};
+
+window.admModalReport = function() {
+  const id = selectedAdminMerchantId;
+  window.closeAdminActionModal();
+  if (id && typeof window.openMerchantReport === 'function') window.openMerchantReport(id);
+};
+
+window.handleAdminFreeze = async function() {
+  const id = selectedAdminMerchantId;
+  if (!id) return;
+  window.closeAdminActionModal();
+  await toggleFreeze(id);
+};
+
+window.admModalPass = async function() {
+  const id = selectedAdminMerchantId;
+  window.closeAdminActionModal();
+  if (id) await adminChangePassMerchant(id);
+};
+
+window.admModalDelete = async function() {
+  const id = selectedAdminMerchantId;
+  window.closeAdminActionModal();
+  if (id) await delTrader(id);
+};
 function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
@@ -2277,6 +2314,9 @@ async function delTrader(id) {
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
+let selectedAdminCustomerPhone = null;
+let selectedAdminCustomerId = null;
+
 async function renderAdminCustomers() {
   adminData.customers = await getAllCustomers();
   const el = $('adminCustomersList');
@@ -2285,29 +2325,65 @@ async function renderAdminCustomers() {
   if (search) list = list.filter(c => (c.name || '').toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.email || '').toLowerCase().includes(search));
   if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`; return; }
 
-  el.innerHTML = list.map((c, idx) => {
-    const detailsId = `customer-details-${idx}-${escapeHtml(c.id || c.phone)}`;
-    return `
-    <div class="admin-item">
-      <div class="head" onclick="window.toggleCustomerDetails('${escapeJs(detailsId)}')" style="cursor:pointer; user-select:none; display:flex; justify-content:space-between; align-items:center;">
-        <span class="title">📱 ${escapeHtml(c.phone)}${c.name ? ' - ' + escapeHtml(c.name) : ''} <span style="font-size:12px; color:#6b7280;">▼</span></span>
+  el.innerHTML = list.map(c => {
+    const label = `${c.name ? escapeHtml(c.name) + ' - ' : ''}📱 ${escapeHtml(c.phone)}`;
+    return `<div class="admin-item" style="padding:12px 14px;">
+      <div class="head" style="margin-bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span class="title" onclick="window.openAdminCustomerModal('${escapeJs(c.phone)}','${escapeJs(c.id || '')}')" style="cursor:pointer;text-decoration:underline;text-underline-offset:4px;">
+          ${label}
+        </span>
         <span class="active-badge">✅ نشط</span>
-      </div>
-
-      <div id="${detailsId}" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid #eee;">
-        <div class="info">🏪 ${c.shops} تاجر | 💰 كسب: ${c.earned.toFixed(2)} | 💵 صرف: ${c.spent.toFixed(2)}</div>
-        <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + escapeHtml(c.email) : ''}</div>
-        <div class="actions" style="margin-top:10px;">
-          <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${escapeJs(c.phone)}')">✏️ تعديل بيانات</button>
-          <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${escapeJs(c.id)}')">🔒 كلمة المرور</button>
-          <button class="admin-btn success" onclick="window.adminAdjustBal('${escapeJs(c.phone)}')">💰 رصيد</button>
-          <button class="admin-btn warning" onclick="window.adminResetBal('${escapeJs(c.phone)}')">🔄 تصفير</button>
-          <button class="admin-btn danger" onclick="window.adminDelCustomer('${escapeJs(c.phone)}')">🗑️ حذف</button>
-        </div>
       </div>
     </div>`;
   }).join('');
 }
+
+window.openAdminCustomerModal = function(phone, id) {
+  const c = adminData.customers.find(x => x.phone === phone);
+  selectedAdminCustomerPhone = phone;
+  selectedAdminCustomerId = id || c?.id || '';
+  $('admModalCustomerName').innerText = c?.name ? `${c.name} (${phone})` : phone;
+  const modal = $('adminCustomerActionModal');
+  if (modal) { modal.style.display = 'flex'; modal.classList.add('active'); }
+};
+
+window.closeAdminCustomerModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('adminCustomerActionModal');
+  if (modal) { modal.classList.remove('active'); modal.style.display = 'none'; }
+  selectedAdminCustomerPhone = null;
+  selectedAdminCustomerId = null;
+};
+
+window.admModalEditCust = async function() {
+  const phone = selectedAdminCustomerPhone;
+  window.closeAdminCustomerModal();
+  if (phone) await adminEditCustomerFull(phone);
+};
+
+window.admModalPassCust = async function() {
+  const id = selectedAdminCustomerId;
+  window.closeAdminCustomerModal();
+  if (id) await adminChangePassCustomer(id);
+};
+
+window.admModalBalCust = async function() {
+  const phone = selectedAdminCustomerPhone;
+  window.closeAdminCustomerModal();
+  if (phone) await adminAdjustBal(phone);
+};
+
+window.admModalResetCust = async function() {
+  const phone = selectedAdminCustomerPhone;
+  window.closeAdminCustomerModal();
+  if (phone) await adminResetBal(phone);
+};
+
+window.admModalDelCust = async function() {
+  const phone = selectedAdminCustomerPhone;
+  window.closeAdminCustomerModal();
+  if (phone) await adminDelCustomer(phone);
+};
 
 async function adminEditCustomerFull(phone) {
   const c = adminData.customers.find(x => x.phone === phone);
