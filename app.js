@@ -2282,26 +2282,31 @@ async function renderAdminCustomers() {
   const el = $('adminCustomersList');
   const search = ($('adminCustomerSearch')?.value || '').trim().toLowerCase();
   let list = adminData.customers;
-
   if (search) list = list.filter(c => (c.name || '').toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.email || '').toLowerCase().includes(search));
   if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`; return; }
 
-  el.innerHTML = list.map(c => `
+  el.innerHTML = list.map((c, idx) => {
+    const detailsId = `customer-details-${idx}-${escapeHtml(c.id || c.phone)}`;
+    return `
     <div class="admin-item">
-      <div class="head">
-        <span class="title">📱 ${escapeHtml(c.phone)}${c.name ? ' - ' + escapeHtml(c.name) : ''}</span>
+      <div class="head" onclick="window.toggleCustomerDetails('${escapeJs(detailsId)}')" style="cursor:pointer; user-select:none; display:flex; justify-content:space-between; align-items:center;">
+        <span class="title">📱 ${escapeHtml(c.phone)}${c.name ? ' - ' + escapeHtml(c.name) : ''} <span style="font-size:12px; color:#6b7280;">▼</span></span>
         <span class="active-badge">✅ نشط</span>
       </div>
-      <div class="info">🏪 ${c.shops} تاجر | 💰 كسب: ${c.earned.toFixed(2)} | 💵 صرف: ${c.spent.toFixed(2)}</div>
-      <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + escapeHtml(c.email) : ''}</div>
-      <div class="actions">
-        <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${escapeJs(c.phone)}')">✏️ تعديل بيانات</button>
-        <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${escapeJs(c.id)}')">🔒 كلمة المرور</button>
-        <button class="admin-btn success" onclick="window.adminAdjustBal('${escapeJs(c.phone)}')">💰 رصيد</button>
-        <button class="admin-btn warning" onclick="window.adminResetBal('${escapeJs(c.phone)}')">🔄 تصفير</button>
-        <button class="admin-btn danger" onclick="window.adminDelCustomer('${escapeJs(c.phone)}')">🗑️ حذف</button>
+
+      <div id="${detailsId}" style="display:none; margin-top:10px; padding-top:10px; border-top:1px solid #eee;">
+        <div class="info">🏪 ${c.shops} تاجر | 💰 كسب: ${c.earned.toFixed(2)} | 💵 صرف: ${c.spent.toFixed(2)}</div>
+        <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + escapeHtml(c.email) : ''}</div>
+        <div class="actions" style="margin-top:10px;">
+          <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${escapeJs(c.phone)}')">✏️ تعديل بيانات</button>
+          <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${escapeJs(c.id)}')">🔒 كلمة المرور</button>
+          <button class="admin-btn success" onclick="window.adminAdjustBal('${escapeJs(c.phone)}')">💰 رصيد</button>
+          <button class="admin-btn warning" onclick="window.adminResetBal('${escapeJs(c.phone)}')">🔄 تصفير</button>
+          <button class="admin-btn danger" onclick="window.adminDelCustomer('${escapeJs(c.phone)}')">🗑️ حذف</button>
+        </div>
       </div>
-    </div>`).join('');
+    </div>`;
+  }).join('');
 }
 
 async function adminEditCustomerFull(phone) {
@@ -3417,6 +3422,12 @@ window.onOfferTypeChange = function(value) {
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
 window.toggleTraderDetails = function(id) {
+  const el = document.getElementById(id);
+  if (el) {
+    el.style.display = el.style.display === 'none' ? 'block' : 'none';
+  }
+};
+window.toggleCustomerDetails = function(id) {
   const el = document.getElementById(id);
   if (el) {
     el.style.display = el.style.display === 'none' ? 'block' : 'none';
