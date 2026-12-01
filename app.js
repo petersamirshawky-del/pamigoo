@@ -2568,30 +2568,85 @@ async function adminDeleteOnly(id) {
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
+let adminRequestsCache = [];
+
 async function renderAdminRequests() {
   const el = $('adminRequestsList');
   try {
     const reqs = await adminGetAllRequests();
-    if (!reqs.length) { el.innerHTML = '<p style="color:#6b7280">لا توجد طلبات</p>'; return; }
-    el.innerHTML = reqs.map(r => {
-      const responses = r.request_responses || [];
-      const respHtml = responses.map(resp => {
-        const m = resp.merchants || {};
-        return `<div style="background:#f9fafb;padding:8px;border-radius:8px;margin-top:6px;border-right:3px solid var(--primary);font-size:12px">
-          <strong>🏪 ${escapeHtml(m.name || '')}</strong> • 💰 ${parseFloat(resp.price || 0).toFixed(0)} ج
-          <div style="color:#6b7280">${escapeHtml(resp.message || '')}</div>
-        </div>`;
-      }).join('');
-      return `<div class="admin-item">
-        <div class="head"><span class="title">📦 ${escapeHtml(r.product)}</span>${getStatusBadge(r.status)}</div>
-        <div class="info">${escapeHtml(r.details || '')}</div>
-        <div class="info" style="font-size:12px">🕒 ${new Date(r.created_at).toLocaleString('ar-EG')}</div>
-        ${respHtml}
+    adminRequestsCache = reqs || [];
+    if (!adminRequestsCache.length) { el.innerHTML = '<p style="color:#6b7280">لا توجد طلبات</p>'; return; }
+
+    el.innerHTML = adminRequestsCache.map(r => {
+      const respCount = (r.request_responses || []).length;
+      return `<div class="admin-item" style="padding:12px 14px;">
+        <div class="head" style="margin-bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+          <span class="title" onclick="window.openAdminRequestModal('${escapeJs(r.id)}')" style="cursor:pointer;text-decoration:underline;text-underline-offset:4px;">
+            📦 ${escapeHtml(r.product)} ${respCount ? `<span style="font-size:12px;color:#6b7280;">(${respCount} رد)</span>` : ''}
+          </span>
+          ${getStatusBadge(r.status)}
+        </div>
       </div>`;
     }).join('');
   } catch (e) { el.innerHTML = '<p style="color:#ef4444">' + e.message + '</p>'; }
 }
 
+window.openAdminRequestModal = function(requestId) {
+  const r = adminRequestsCache.find(x => x.id === requestId);
+  if (!r) return;
+
+  let modal = $('adminRequestActionModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'adminRequestActionModal';
+    modal.className = 'modal-overlay';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:none;align-items:center;justify-content:center;padding:16px;';
+    modal.onclick = window.closeAdminRequestModal;
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="background:#fff;border-radius:18px;padding:20px;width:100%;max-width:420px;max-height:85vh;overflow-y:auto;box-shadow:0 12px 32px rgba(0,0,0,0.25);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3 id="admModalRequestTitle" style="margin:0;color:var(--primary);font-size:17px;">📦 طلب</h3>
+          <button type="button" onclick="window.closeAdminRequestModal()" style="background:#f3f4f6;border:none;width:32px;height:32px;border-radius:50%;cursor:pointer;font-weight:700;">✕</button>
+        </div>
+        <div id="admModalRequestDetails" style="background:#f9fafb;padding:10px 12px;border-radius:12px;font-size:13px;color:#4b5563;margin-bottom:12px;line-height:1.7;"></div>
+        <div id="admModalRequestResponses"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  $('admModalRequestTitle').innerText = `📦 ${r.product || 'طلب'}`;
+  $('admModalRequestDetails').innerHTML = `
+    <div>${escapeHtml(r.details || 'لا توجد تفاصيل إضافية')}</div>
+    <div style="font-size:12px;color:#9ca3af;margin-top:6px;">🕒 ${new Date(r.created_at).toLocaleString('ar-EG')}</div>
+  `;
+
+  const responses = r.request_responses || [];
+  $('admModalRequestResponses').innerHTML = responses.length
+    ? responses.map(resp => {
+        const m = resp.merchants || {};
+        return `<div style="background:#f9fafb;padding:10px;border-radius:10px;margin-bottom:8px;border-right:3px solid var(--primary);font-size:13px;">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <strong>🏪 ${escapeHtml(m.name || 'تاجر')}</strong>
+            <span style="color:#ff6b35;font-weight:700;">💰 ${parseFloat(resp.price || 0).toFixed(0)} ج</span>
+          </div>
+          <div style="color:#4b5563;margin-top:4px;">${escapeHtml(resp.message || '')}</div>
+        </div>`;
+      }).join('')
+    : '<p style="color:#6b7280;text-align:center;font-size:13px;margin:8px 0;">لا توجد ردود من التجار بعد</p>';
+
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+};
+
+window.closeAdminRequestModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('adminRequestActionModal');
+  if (modal) {
+    modal.classList.remove('active');
+    modal.style.display = 'none';
+  }
+};
 async function renderAdminNotifHistory() {
   const notifs = await getNotifications();
   const el = $('adminNotifHistory');
