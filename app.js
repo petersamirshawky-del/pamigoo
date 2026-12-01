@@ -2430,35 +2430,109 @@ async function adminDelCustomer(phone) {
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
+let selectedAdminInvoiceId = null;
+
 async function renderAdminInvoices() {
   const search = $('adminInvoiceSearch')?.value || '';
   adminData.invoices = await getAllInvoices(search);
   const el = $('adminInvoicesList');
-
   if (!adminData.invoices.length) { el.innerHTML = '<p style="color:#6b7280">لا توجد فواتير</p>'; return; }
 
   el.innerHTML = adminData.invoices.map(inv => {
-    const statusBadge = inv.status === 'active' ? '<span class="active-badge">✅ نشطة</span>' : `<span class="blocked-badge">❌ ${inv.status === 'returned' ? 'مرتجع' : 'مرتجع جزئي'}</span>`;
-    return `<div class="admin-item">
-      <div class="head">
-        <span class="title">📄 #${escapeHtml(inv.number)}</span>
-        <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span>
-      </div>
-      <div class="info">🏪 ${escapeHtml(inv.merchants?.name || '')} | 📱 ${escapeHtml(inv.customer_phone || '-')} | 💵 كاش باك ${parseFloat(inv.cashback).toFixed(2)} ج</div>
-      <div class="info">${statusBadge}</div>
-      <div class="info" style="font-size:12px">🕒 ${new Date(inv.created_at).toLocaleString('ar-EG')}</div>
-      <div class="actions">
-        ${inv.status === 'active' ? `
-          <button class="admin-btn primary" onclick="window.adminEditInv('${escapeJs(inv.id)}')">✏️ تعديل</button>
-          <button class="admin-btn danger" onclick="window.adminReturnInv('${escapeJs(inv.id)}')">🔄 مرتجع</button>
-        ` : ''}
-        <button class="admin-btn danger" onclick="window.adminDeleteWithCashback('${escapeJs(inv.id)}')">🗑️ حذف + كاش باك</button>
-        <button class="admin-btn warning" onclick="window.adminDeleteOnly('${escapeJs(inv.id)}')">🗑️ حذف فقط</button>
+    const statusBadge = inv.status === 'active'
+      ? '<span class="active-badge">✅ نشطة</span>'
+      : `<span class="blocked-badge">❌ ${inv.status === 'returned' ? 'مرتجع' : 'مرتجع جزئي'}</span>`;
+    return `<div class="admin-item" style="padding:12px 14px;">
+      <div class="head" style="margin-bottom:0;display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <span class="title" onclick="window.openAdminInvoiceModal('${escapeJs(inv.id)}')" style="cursor:pointer;text-decoration:underline;text-underline-offset:4px;">
+          📄 #${escapeHtml(inv.number)} • ${parseFloat(inv.amount).toFixed(2)} ج
+        </span>
+        ${statusBadge}
       </div>
     </div>`;
   }).join('');
 }
 
+window.openAdminInvoiceModal = function(invoiceId) {
+  const inv = adminData.invoices.find(x => x.id === invoiceId);
+  if (!inv) return;
+  selectedAdminInvoiceId = inv.id;
+
+  let modal = $('adminInvoiceActionModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'adminInvoiceActionModal';
+    modal.className = 'modal-overlay';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.55);z-index:99999;display:none;align-items:center;justify-content:center;padding:16px;';
+    modal.onclick = window.closeAdminInvoiceModal;
+    modal.innerHTML = `
+      <div class="modal-box" onclick="event.stopPropagation()" style="background:#fff;border-radius:18px;padding:20px;width:100%;max-width:380px;box-shadow:0 12px 32px rgba(0,0,0,0.25);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+          <h3 id="admModalInvoiceTitle" style="margin:0;color:var(--primary);font-size:17px;">📄 فاتورة</h3>
+          <button type="button" onclick="window.closeAdminInvoiceModal()" style="background:#f3f4f6;border:none;width:32px;height:32px;border-radius:50%;cursor:pointer;font-weight:700;">✕</button>
+        </div>
+        <div id="admModalInvoiceMeta" style="background:#f9fafb;padding:10px 12px;border-radius:12px;font-size:13px;color:#4b5563;margin-bottom:14px;line-height:1.7;"></div>
+        <div id="admModalInvoiceActions" style="display:flex;flex-direction:column;gap:8px;"></div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+
+  $('admModalInvoiceTitle').innerText = `📄 فاتورة #${inv.number}`;
+  $('admModalInvoiceMeta').innerHTML = `
+    <div>💰 المبلغ: <strong>${parseFloat(inv.amount).toFixed(2)} ج</strong> | 💵 كاش باك: <strong>${parseFloat(inv.cashback).toFixed(2)} ج</strong></div>
+    <div>🏪 التاجر: <strong>${escapeHtml(inv.merchants?.name || '-')}</strong></div>
+    <div>📱 العميل: <strong>${escapeHtml(inv.customer_phone || '-')}</strong></div>
+    <div>🕒 ${new Date(inv.created_at).toLocaleString('ar-EG')}</div>
+  `;
+
+  const isActive = inv.status === 'active';
+  $('admModalInvoiceActions').innerHTML = `
+    ${isActive ? `
+      <button class="admin-btn primary" style="width:100%;padding:10px;" onclick="window.admModalEditInv()">✏️ تعديل</button>
+      <button class="admin-btn danger" style="width:100%;padding:10px;" onclick="window.admModalReturnInv()">🔄 مرتجع</button>
+    ` : ''}
+    <button class="admin-btn danger" style="width:100%;padding:10px;" onclick="window.admModalDelWithCb()">🗑️ حذف + كاش باك</button>
+    <button class="admin-btn warning" style="width:100%;padding:10px;" onclick="window.admModalDelOnly()">🗑️ حذف فقط</button>
+  `;
+
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+};
+
+window.closeAdminInvoiceModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('adminInvoiceActionModal');
+  if (modal) {
+    modal.classList.remove('active');
+    modal.style.display = 'none';
+  }
+  selectedAdminInvoiceId = null;
+};
+
+window.admModalEditInv = async function() {
+  const id = selectedAdminInvoiceId;
+  window.closeAdminInvoiceModal();
+  if (id) await adminEditInv(id);
+};
+
+window.admModalReturnInv = async function() {
+  const id = selectedAdminInvoiceId;
+  window.closeAdminInvoiceModal();
+  if (id) await adminReturnInv(id);
+};
+
+window.admModalDelWithCb = async function() {
+  const id = selectedAdminInvoiceId;
+  window.closeAdminInvoiceModal();
+  if (id) await adminDeleteWithCashback(id);
+};
+
+window.admModalDelOnly = async function() {
+  const id = selectedAdminInvoiceId;
+  window.closeAdminInvoiceModal();
+  if (id) await adminDeleteOnly(id);
+};
 async function adminEditInv(id) {
   const inv = adminData.invoices.find(i => i.id === id);
   if (!inv) return;
