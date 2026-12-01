@@ -1,10 +1,13 @@
 // ============================================================
-// PAMIGO - Main Entry
+// PAMIGO - Main Entry (v3.0 - Full Fixed)
 // ============================================================
 const { supabase } = await import('./supabase.js');
 const { toast, showLoader, hideLoader } = await import('./ui.js');
 const { initI18n, setLang, currentLang, applyI18nToHTML } = await import('./i18n.js');
-const { SUB_CATEGORIES, CATEGORY_ICONS } = await import('./config.js');
+const { SUB_CATEGORIES, CATEGORY_ICONS, CATEGORY_NAMES } = await import('./config.js');
+const notifications = await import('./notifications.js');
+
+window.showPamigoToast = toast;
 
 const {
   signUpCustomer, signUpMerchant, signUpAdmin, signOut,
@@ -12,20 +15,24 @@ const {
   getProfile, getMyMerchant, onAuthChange,
   applyPeekEffect, getRealValue,
   changeMyPassword, adminChangePassword,
-  sendPasswordReset, updateMyEmail
+  sendPasswordReset, updateMyEmail,
+  signInWithGoogle, completeGoogleProfile
 } = await import('./auth.js');
 
 const {
   createInvoice, createInvoiceByBankCode,
   getMerchantInvoices, getMyInvoices,
+  getMyPendingInvoices, confirmInvoice, rejectInvoice,
   getMyWallets, redeemCashback, getMerchantCustomerWallets,
-  getMerchantCashbackSummary
+  getMerchantCashbackSummary, checkCustomerPhone
 } = await import('./invoices.js');
 
 const {
   sendRequest, getMyRequests, getMerchantRequests,
   replyToRequest, acceptOffer, cancelRequest, deleteRequest,
-  hideRequestForMerchant, askMerchantForImage, merchantSendExtraImage
+  hideRequestForMerchant, askMerchantForImage, merchantSendExtraImage,
+  requestSpecificOffer, getMyOfferRequests, getMerchantOfferRequests,
+  replyToOfferRequest, cancelOfferRequest, deleteOfferRequest
 } = await import('./requests.js');
 
 const {
@@ -35,7 +42,10 @@ const {
   getReportData, getAnalytics,
   uploadMerchantLogo, deleteMerchantLogo,
   uploadProductImage, deleteProductImage,
-  trackOfferEvent, getOfferEventsStats
+  uploadAndAttachProductImage,
+  trackOfferEvent, getOfferEventsStats,
+  getMerchantTopOffers, getMerchantOffersViews,
+  updateOffer
 } = await import('./dashboard.js');
 
 const {
@@ -45,7 +55,8 @@ const {
   editInvoiceAdmin, returnInvoiceAdmin, deleteInvoice,
   sendNotification, getNotifications,
   adminUpdateMerchant, adminUpdateCustomer, adminGetAllRequests,
-  getOfferEventsStats: getAdminOfferEventsStats
+  getOfferEventsStats: getAdminOfferEventsStats,
+  getMerchantFullReport
 } = await import('./admin.js');
 
 const {
@@ -58,11 +69,24 @@ const { rateMerchant, getMerchantRatings } = await import('./ratings.js');
 const $ = (id) => document.getElementById(id);
 
 // ============================================================
+// ✅ XSS Protection
+// ============================================================
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function escapeJs(str) {
+  if (str === null || str === undefined) return '';
+  return String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r');
+}
+
+// ============================================================
 // State
 // ============================================================
 let currentProfile = null;
 let currentMerchant = null;
 let allMerchants = [];
+let allOffers = []; 
 let userLat = null, userLng = null;
 let searchQuery = '';
 let homeRadius = 2, homeCategories = ['all'], homeSubCategories = [], homeSort = 'nearest';
@@ -71,42 +95,68 @@ let currentModalMerchant = null;
 let uploadedReqImage = null;
 let currentReqFilter = 'all';
 let myRequestsCache = [];
+let myOfferRequestsCache = [];
+let myPendingInvoicesCache = [];
 let adminData = { merchants: [], customers: [], invoices: [] };
 let expectedLogin = null;
 let uploadedOfferImage = null;
+let uploadedEditOfferImage = null;
 let selectedRating = 0;
 let lastRatedMerchantId = null;
 let lastRatedMerchantName = '';
+let viewMode = 'all';
+let currentOfferFullData = null;
+let pendingGoogleUser = null;
+let searchDebounceTimer = null;
+
+let offersDisplayCount = 20;
+let merchantsDisplayCount = 20;
+let notificationPollingTimer = null;
 
 // ============================================================
-// Load merchants
+// ✅ Load merchants & offers
 // ============================================================
 async function loadMerchants() {
-  const { data: merchantsData, error: merr } = await supabase
-    .from('merchants').select('*').eq('frozen', false);
-  if (merr) { console.error('Merchants error:', merr); return []; }
-  if (!merchantsData || !merchantsData.length) return [];
+  try {
+    const [merchantsResult, offersResult, ratingsResult] = await Promise.all([
+      supabase.from('merchants').select('*').eq('frozen', false),
+      supabase.from('offers').select('*').limit(1000), // ✅ زودنا من 50 لـ 1000
+      supabase.from('ratings').select('merchant_id, stars')
+    ]);
 
-  const { data: allOffers } = await supabase.from('offers').select('*');
-  const { data: allRatings } = await supabase.from('ratings').select('*');
+    if (merchantsResult.error) return [];
 
-  const offersByMerchant = {};
-  (allOffers || []).forEach(o => {
-    if (!offersByMerchant[o.merchant_id]) offersByMerchant[o.merchant_id] = [];
-    offersByMerchant[o.merchant_id].push(o);
-  });
+    const merchantsData = merchantsResult.data || [];
+    allOffers = offersResult.data || []; 
+    const allRatings = ratingsResult.data || [];
 
-  const ratingsByMerchant = {};
-  (allRatings || []).forEach(r => {
-    if (!ratingsByMerchant[r.merchant_id]) ratingsByMerchant[r.merchant_id] = [];
-    ratingsByMerchant[r.merchant_id].push(r);
-  });
+    const offersByMerchant = {};
+    allOffers.forEach(o => {
+      if (!offersByMerchant[o.merchant_id]) offersByMerchant[o.merchant_id] = [];
+      offersByMerchant[o.merchant_id].push(o);
+    });
 
-  return merchantsData.map(m => ({
-    ...m,
-    offers: offersByMerchant[m.id] || [],
-    ratings: ratingsByMerchant[m.id] || []
-  }));
+    const ratingsByMerchant = {};
+    allRatings.forEach(r => {
+      if (!ratingsByMerchant[r.merchant_id]) ratingsByMerchant[r.merchant_id] = [];
+      ratingsByMerchant[r.merchant_id].push(r);
+    });
+
+    const merchantMap = new Map(merchantsData.map(m => [m.id, m]));
+    allOffers = allOffers.map(o => ({
+      ...o,
+      merchants: merchantMap.get(o.merchant_id) || {}
+    }));
+
+    return merchantsData.map(m => ({
+      ...m,
+      offers: offersByMerchant[m.id] || [],
+      ratings: ratingsByMerchant[m.id] || []
+    }));
+  } catch (err) {
+    console.error('loadMerchants error:', err);
+    return [];
+  }
 }
 
 // ============================================================
@@ -116,9 +166,7 @@ function calcDistance(lat1, lng1, lat2, lng2) {
   const R = 6371;
   const dLat = (lat2 - lat1) * Math.PI / 180;
   const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
-    Math.sin(dLng / 2) ** 2;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
@@ -177,53 +225,121 @@ function matchesCatSubs(m, cats, subs) {
 
 function logoImgHtml(m) {
   if (m.logo_url) {
-    return `<img src="${m.logo_url}" alt="${m.name}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" onerror="this.parentElement.innerHTML='${m.icon || '🏪'}'">`;
+    return `<img src="${escapeHtml(m.logo_url)}" alt="${escapeHtml(m.name)}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit" onerror="this.parentElement.innerHTML='${escapeHtml(m.icon || '🏪')}'">`;
   }
-  return m.icon || '🏪';
+  return escapeHtml(m.icon || '🏪');
 }
 
 // ============================================================
-// Render: merchants list
+// ✅ Render: merchants list
 // ============================================================
 function renderMerchantsList() {
   let list = [...allMerchants];
-  if (searchQuery) {
-    const q = searchQuery.toLowerCase();
-    list = list.filter(m =>
-      m.name.toLowerCase().includes(q) ||
-      (m.offers || []).some(o => (o.title || '').toLowerCase().includes(q))
-    );
-  }
-  list = list.filter(m => matchesCatSubs(m, homeCategories, homeSubCategories));
-
-  const radius = parseFloat(homeRadius) || 2;
-  if (userLat !== null && userLng !== null) {
-    list = list.map(m => ({
-      ...m,
-      _dist: calcDistance(userLat, userLng, m.lat, m.lng)
-    })).filter(m => m._dist <= radius);
-  }
-
-  if (homeSort === 'nearest' && userLat !== null) {
-    list.sort((a, b) => (a._dist || 0) - (b._dist || 0));
-  } else if (homeSort === 'cashback') {
-    list.sort((a, b) => (b.cashback_rate || 0) - (a.cashback_rate || 0));
-  } else if (homeSort === 'discount') {
-    list.sort((a, b) => getMaxDiscount(b) - getMaxDiscount(a));
-  }
-
   const el = $('merchantsList');
-  if (!list.length) {
-    el.innerHTML = `<div class="no-requests">😅 لا توجد نتائج في نطاق ${radius} كم</div>`;
+  if (!el) return;
+
+  if (searchQuery && searchQuery.trim()) {
+    const q = searchQuery.toLowerCase().trim();
+    const matchingOffers = [];
+    allMerchants.forEach(m => {
+      (m.offers || []).forEach(o => {
+        const title = (o.title || '').toLowerCase();
+        const desc = (o.description || '').toLowerCase();
+        if (title.includes(q) || desc.includes(q)) {
+          matchingOffers.push({ offer: o, merchant: m });
+        }
+      });
+    });
+
+    const matchingMerchants = allMerchants.filter(m => m.name && m.name.toLowerCase().includes(q));
+
+    if (!matchingOffers.length && !matchingMerchants.length) {
+      el.innerHTML = `<div class="no-requests">😅 لا توجد نتائج للبحث "${escapeHtml(searchQuery)}"</div>`;
+      return;
+    }
+
+    let html = '';
+    if (matchingOffers.length) {
+      html += `<div class="section-title"><h3>🎁 عروض مطابقة (${matchingOffers.length})</h3></div>`;
+      html += matchingOffers.map(({ offer, merchant }) => {
+        const imgHtml = offer.image_url ? `<img src="${escapeHtml(offer.image_url)}" style="width:100%;max-width:220px;height:140px;object-fit:cover;border-radius:10px;margin-bottom:8px;display:block" onerror="this.style.display='none'">` : '';
+        const descHtml = offer.description ? `<p style="font-size:13px;color:#4b5563;margin-top:6px">${escapeHtml(offer.description)}</p>` : '';
+        const priceHtml = offer.price ? `<div style="font-size:15px;color:#10b981;font-weight:700;margin-bottom:4px">💰 ${parseFloat(offer.price).toFixed(2)} ج</div>` : '';
+        const logoHtml = merchant.logo_url ? `<img src="${escapeHtml(merchant.logo_url)}" style="width:24px;height:24px;border-radius:6px;object-fit:cover;vertical-align:middle">` : `<span style="font-size:16px">${escapeHtml(merchant.icon || '🏪')}</span>`;
+
+        return `
+          <div onclick="window.openOfferFull('${escapeJs(offer.id)}','${escapeJs(merchant.id)}')"
+               style="background:#f9fafb;padding:16px;border-radius:14px;margin-bottom:14px;border-right:4px solid #ff6b35;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,0.05)">
+            ${imgHtml}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+              <div style="flex:1">
+                <h5 style="font-size:16px;margin-bottom:6px;color:var(--primary);font-weight:700">${escapeHtml(offer.title)}</h5>
+                ${priceHtml}${descHtml}
+                <div style="font-size:12px;color:#6b7280;margin-top:6px">${logoHtml} ${escapeHtml(merchant.name)}</div>
+              </div>
+              <div style="background:#1a2a6c;color:#fff;padding:8px 16px;border-radius:30px;font-weight:700;font-size:15px;white-space:nowrap">${escapeHtml(offer.discount)}</div>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    if (matchingMerchants.length) {
+      html += `<div class="section-title" style="margin-top:20px"><h3>🏪 متاجر مطابقة (${matchingMerchants.length})</h3></div>`;
+      html += matchingMerchants.map(m => {
+        const rate = m.cashback_rate || 15;
+        const tier = getTier(rate);
+        return `
+          <div class="store-item" onclick="window.openMerchant('${escapeJs(m.bank_code)}')">
+            <div class="icon" style="overflow:hidden">${logoImgHtml(m)}</div>
+            <div class="info">
+              <h4>${escapeHtml(m.name)} <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span></h4>
+              <div class="desc">${(m.offers || []).length} عرض • كاش باك ${rate}%</div>
+            </div>
+            <div class="badge">${rate}%</div>
+          </div>`;
+      }).join('');
+    }
+    el.innerHTML = html;
     return;
   }
 
-  el.innerHTML = list.map(m => {
+  list = list.filter(m => matchesCatSubs(m, homeCategories, homeSubCategories));
+
+  if (viewMode === 'shop') {
+    list = list.filter(m => m.merchant_type !== 'warehouse');
+  } else if (viewMode === 'online') {
+    list = list.filter(m => m.merchant_type !== 'shop');
+    const radiusControl = document.querySelector('.radius-control');
+    if (radiusControl) radiusControl.style.display = 'none';
+  } else {
+    const radiusControl = document.querySelector('.radius-control');
+    if (radiusControl) radiusControl.style.display = 'block';
+  }
+
+  const radius = parseFloat(homeRadius) || 2;
+  if (viewMode !== 'online' && userLat !== null && userLng !== null) {
+    list = list.map(m => ({ ...m, _dist: (m.lat && m.lng) ? calcDistance(userLat, userLng, m.lat, m.lng) : null })).filter(m => m._dist === null || m._dist <= radius);
+  }
+
+  if (homeSort === 'nearest' && userLat !== null) list.sort((a, b) => (a._dist || 0) - (b._dist || 0));
+  else if (homeSort === 'cashback') list.sort((a, b) => (b.cashback_rate || 0) - (a.cashback_rate || 0));
+  else if (homeSort === 'discount') list.sort((a, b) => getMaxDiscount(b) - getMaxDiscount(a));
+
+  if (!list.length) {
+    el.innerHTML = `<div class="no-requests">😅 لا توجد نتائج في نطاق ${escapeHtml(String(radius))} كم</div>`;
+    return;
+  }
+
+  const displayList = list.slice(0, merchantsDisplayCount);
+  const hasMore = list.length > merchantsDisplayCount;
+
+  el.innerHTML = displayList.map(m => {
     const rate = m.cashback_rate || 15;
     const tier = getTier(rate);
     const maxDisc = getMaxDiscount(m);
     const rating = getAvgRating(m);
-    const dist = m._dist ? m._dist.toFixed(2) + ' كم' : '';
+    const isWarehouse = m.merchant_type === 'warehouse';
+    const dist = (!isWarehouse && m._dist) ? m._dist.toFixed(2) + ' كم' : (isWarehouse ? '📦 مخزن' : '');
     let subNames = '';
     if (m.sub_categories && m.sub_categories.length) {
       const l = SUB_CATEGORIES[m.category] || [];
@@ -231,12 +347,12 @@ function renderMerchantsList() {
     }
 
     return `
-      <div class="store-item" onclick="window.openMerchant('${m.bank_code}')">
+      <div class="store-item" onclick="window.openMerchant('${escapeJs(m.bank_code)}')">
         <div class="icon" style="overflow:hidden">${logoImgHtml(m)}</div>
         <div class="info">
-          <h4>${m.name} <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span></h4>
+          <h4>${escapeHtml(m.name)} <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span></h4>
           <div class="desc">${dist ? dist + ' • ' : ''}${(m.offers || []).length} عرض • كاش باك ${rate}%${maxDisc ? ' • خصم لحد ' + maxDisc + '%' : ''}</div>
-          ${subNames ? `<div style="font-size:11px;color:#8b5cf6;margin-top:2px">${subNames}</div>` : ''}
+          ${subNames ? `<div style="font-size:11px;color:#8b5cf6;margin-top:2px">${escapeHtml(subNames)}</div>` : ''}
           ${m.delivery_available ? '<div style="font-size:11px;color:#10b981;margin-top:2px">🛵 التوصيل متاح</div>' : ''}
           <div style="font-size:12px;color:#f59e0b;margin-top:2px">${rating ? '⭐'.repeat(Math.floor(rating)) + ' ' + rating : '⭐ لا تقييمات'}</div>
         </div>
@@ -244,71 +360,114 @@ function renderMerchantsList() {
       </div>
     `;
   }).join('');
+
+  if (hasMore) {
+    el.innerHTML += `<div style="text-align:center;margin:15px 0"><button onclick="window.loadMoreMerchants()" style="background:#fff;color:#1a2a6c;border:2px solid #1a2a6c;padding:10px 30px;border-radius:30px;font-weight:700;cursor:pointer">شوف المزيد من المتاجر 👇</button></div>`;
+  }
 }
 
+window.loadMoreMerchants = function() {
+  merchantsDisplayCount += 20;
+  renderMerchantsList();
+};
+// ============================================================
+// ✅ Render: Top Deals & Offers Grid
+// ============================================================
 function renderTopDeals() {
-  const sorted = [...allMerchants].filter(m => (m.offers || []).length > 0)
-    .sort((a, b) => (b.cashback_rate || 0) - (a.cashback_rate || 0)).slice(0, 10);
-
+  const sorted = [...allOffers].sort((a, b) => (b.discount_value || 0) - (a.discount_value || 0)).slice(0, 10);
   const el = $('dealsScroll');
+  if (!el) return;
   if (!sorted.length) { el.innerHTML = ''; return; }
 
-  el.innerHTML = sorted.map(m => {
-    const rate = m.cashback_rate || 15;
-    const tier = getTier(rate);
+  el.innerHTML = sorted.map(o => {
+    const m = o.merchants || {};
+    const imgSrc = o.image_url ? o.image_url : 'https://ui-avatars.com/api/?name=' + encodeURIComponent(o.title || 'عرض') + '&background=f3f4f6&color=6b7280&size=200';
     return `
-      <div class="deal-card" onclick="window.openMerchant('${m.bank_code}')">
-        <div class="tier-badge">${tier.icon}</div>
-        <div class="discount">${rate}%</div>
-        <div class="icon" style="overflow:hidden;display:flex;align-items:center;justify-content:center;border-radius:16px">${logoImgHtml(m)}</div>
-        <div class="tag">${m.name}</div>
-        <div style="font-size:11px;color:#ff6b35;margin-top:4px">كاش باك ${rate}%</div>
+      <div class="noon-card" style="min-width:160px;width:160px" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')">
+        <div class="noon-discount-circle" style="width:35px;height:35px;font-size:11px">${escapeHtml(o.discount)}</div>
+        <img src="${escapeHtml(imgSrc)}" style="height:120px" alt="${escapeHtml(o.title)}" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
+        <div class="noon-body" style="padding:8px">
+          <h4 class="noon-title" style="font-size:12px;height:32px">${escapeHtml(o.title)}</h4>
+          <div class="noon-merchant" style="margin-bottom:4px">
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.name || '')}</span>
+          </div>
+        </div>
       </div>
     `;
   }).join('');
 }
 
 function renderOffersGrid() {
-  let list = [...allMerchants].filter(m => (m.offers || []).length > 0)
-    .filter(m => matchesCatSubs(m, offersCategories, offersSubCategories));
-
+  let list = [...allOffers];
   const el = $('offersGrid');
+  if (!el) return;
+
+  if (!offersCategories.includes('all')) list = list.filter(o => o.category && offersCategories.includes(o.category));
+  if (offersSubCategories.length > 0) list = list.filter(o => o.sub_category && offersSubCategories.includes(o.sub_category));
+
   if (!list.length) {
-    el.innerHTML = `<div style="text-align:center;padding:30px;color:#6b7280">
-      <div style="font-size:48px;margin-bottom:10px">🎁</div>
-      <p style="margin-bottom:15px">لا توجد عروض حالياً</p>
-      <button onclick="window.switchTab('dashboard')" style="background:#ff6b35;color:#fff;border:none;padding:12px 24px;border-radius:30px;font-weight:600;cursor:pointer">➕ أضف عرضك</button>
-    </div>`;
+    const isMerchant = currentProfile && currentProfile.role === 'merchant';
+    const addOfferBtn = isMerchant ? `<button onclick="window.switchTab('dashboard')" style="background:#ff6b35;color:#fff;border:none;padding:12px 24px;border-radius:30px;font-weight:600;cursor:pointer;margin-top:15px">➕ أضف عرضك</button>` : '';
+    el.innerHTML = `<div style="text-align:center;padding:40px;color:#6b7280;grid-column:1/-1"><div style="font-size:48px;margin-bottom:10px">🎁</div><p style="margin-bottom:15px;font-weight:600">لا توجد عروض حالياً في هذا القسم</p>${addOfferBtn}</div>`;
     return;
   }
 
-  el.innerHTML = list.map(m => {
+  const displayList = list.slice(0, offersDisplayCount);
+  const hasMore = list.length > offersDisplayCount;
+
+  el.innerHTML = displayList.map(o => {
+    const m = o.merchants || {};
     const rate = m.cashback_rate || 15;
     const tier = getTier(rate);
-    const maxDisc = getMaxDiscount(m);
+    const imgSrc = o.image_url ? o.image_url : 'https://ui-avatars.com/api/?name=' + encodeURIComponent(o.title || 'عرض') + '&background=f3f4f6&color=6b7280&size=200';
+    const logoHtml = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:16px;height:16px;border-radius:4px;object-fit:cover">` : `<span style="font-size:14px">${escapeHtml(m.icon || '🏪')}</span>`;
+
     return `
-      <div class="deal-card" onclick="window.openMerchant('${m.bank_code}')" style="min-width:auto;text-align:center">
-        <div class="tier-badge">${tier.icon}</div>
-        <div style="width:70px;height:70px;margin:0 auto;border-radius:16px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:var(--bg-soft);font-size:48px">
-          ${logoImgHtml(m)}
+      <div class="noon-card" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')">
+        <div class="noon-discount-circle"><span>${escapeHtml(o.discount)}</span></div>
+        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(o.title)}" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
+        <div class="noon-body">
+          <h4 class="noon-title">${escapeHtml(o.title)}</h4>
+          ${o.price ? `<div style="font-size:16px;font-weight:800;color:#10b981;margin-bottom:6px">💰 ${parseFloat(o.price).toFixed(2)} ج</div>` : ''}
+          <div class="noon-merchant">
+            ${logoHtml}
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.name || 'متجر')}</span>
+            <span style="margin-right:auto;font-size:12px">${tier.icon}</span>
+          </div>
+          <div class="noon-cashback">كاش باك ${rate}%</div>
         </div>
-        <div class="discount" style="font-size:20px">${maxDisc > 0 ? maxDisc + '%' : '---'}</div>
-        <div style="font-size:13px;font-weight:600">${m.name}</div>
-        <div style="font-size:11px;color:#ff6b35;margin-top:4px">كاش باك ${rate}%</div>
-        <div style="font-size:11px;color:#6b7280;margin-top:2px">${(m.offers || []).length} عرض</div>
       </div>
     `;
   }).join('');
+
+  // ✅ التعديل: بدل innerHTML += استخدمنا insertAdjacentHTML
+  if (hasMore) {
+    el.insertAdjacentHTML('beforeend', `
+      <div style="grid-column: 1 / -1; text-align: center; margin-top: 15px; margin-bottom: 25px;">
+        <button onclick="window.loadMoreOffers()" style="background: #fff; color: #1a2a6c; border: 2px solid #1a2a6c; padding: 10px 30px; border-radius: 30px; font-weight: 700; font-size: 14px; cursor: pointer;">
+          شوف المزيد 👇
+        </button>
+      </div>
+    `);
+  }
 }
 
+window.loadMoreOffers = function() {
+  offersDisplayCount += 20;
+  renderOffersGrid();
+};
+window.resetOffersLimit = function() { offersDisplayCount = 20; };
+
+// ============================================================
+// ✅ Categories
+// ============================================================
 function renderSubCategoriesGeneric({ categories, subs, wrapperEl, containerEl, onToggle }) {
+  if (!wrapperEl || !containerEl) return;
   const singleCat = categories.length === 1 && categories[0] !== 'all' ? categories[0] : null;
   if (!singleCat || !SUB_CATEGORIES[singleCat]) { wrapperEl.style.display = 'none'; return; }
   wrapperEl.style.display = 'block';
   const list = SUB_CATEGORIES[singleCat];
-  containerEl.innerHTML = list.map(sub => `
-    <button class="category-chip ${subs.includes(sub.id) ? 'active' : ''}" data-sub="${sub.id}">${sub.name}</button>
-  `).join('');
+  containerEl.innerHTML = list.map(sub => `<button class="category-chip ${subs.includes(sub.id) ? 'active' : ''}" data-sub="${escapeHtml(sub.id)}">${escapeHtml(sub.name)}</button>`).join('');
   containerEl.querySelectorAll('.category-chip').forEach(btn => {
     btn.addEventListener('click', () => onToggle(btn.dataset.sub, btn));
   });
@@ -318,9 +477,7 @@ function toggleCategoryGeneric({ cat, chip, categories, subs, containerId, onUpd
   if (cat === 'all') {
     categories.length = 0; categories.push('all');
     subs.length = 0;
-    document.querySelectorAll(`#${containerId} .category-chip`).forEach(c => {
-      c.classList.toggle('active', c.dataset.cat === 'all');
-    });
+    document.querySelectorAll(`#${containerId} .category-chip`).forEach(c => { c.classList.toggle('active', c.dataset.cat === 'all'); });
   } else {
     const ai = categories.indexOf('all');
     if (ai > -1) categories.splice(ai, 1);
@@ -338,8 +495,7 @@ function toggleCategoryGeneric({ cat, chip, categories, subs, containerId, onUpd
 
 function renderHomeSubCategories() {
   renderSubCategoriesGeneric({
-    categories: homeCategories, subs: homeSubCategories,
-    wrapperEl: $('homeSubWrapper'), containerEl: $('homeSubCategories'),
+    categories: homeCategories, subs: homeSubCategories, wrapperEl: $('homeSubWrapper'), containerEl: $('homeSubCategories'),
     onToggle: (id, btn) => {
       const i = homeSubCategories.indexOf(id);
       if (i > -1) { homeSubCategories.splice(i, 1); btn.classList.remove('active'); }
@@ -351,48 +507,81 @@ function renderHomeSubCategories() {
 
 function renderOffersSubCategories() {
   renderSubCategoriesGeneric({
-    categories: offersCategories, subs: offersSubCategories,
-    wrapperEl: $('offersSubWrapper'), containerEl: $('offersSubCategories'),
+    categories: offersCategories, subs: offersSubCategories, wrapperEl: $('offersSubWrapper'), containerEl: $('offersSubCategories'),
     onToggle: (id, btn) => {
       const i = offersSubCategories.indexOf(id);
       if (i > -1) { offersSubCategories.splice(i, 1); btn.classList.remove('active'); }
       else { offersSubCategories.push(id); btn.classList.add('active'); }
+      if (window.resetOffersLimit) window.resetOffersLimit();
       renderOffersGrid();
     }
   });
 }
 
-function openMerchant(bankCode) {
+window.onOfferCategoryChange = function(category) {
+  const subWrap = $('offerSubCategoryWrap');
+  const subSelect = $('offerSubCategory');
+  if (!category) { subWrap.style.display = 'none'; subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>'; return; }
+  const subs = SUB_CATEGORIES[category] || [];
+  if (subs.length === 0) { subWrap.style.display = 'none'; subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>'; return; }
+  subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>' + subs.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+  subWrap.style.display = 'block';
+};
+
+window.onEditOfferCategoryChange = function(category) {
+  const subWrap = $('editOfferSubCategoryWrap');
+  const subSelect = $('editOfferSubCategory');
+  if (!category) { subWrap.style.display = 'none'; subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>'; return; }
+  const subs = SUB_CATEGORIES[category] || [];
+  if (subs.length === 0) { subWrap.style.display = 'none'; subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>'; return; }
+  subSelect.innerHTML = '<option value="">اختار التصنيف الفرعي</option>' + subs.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+  subWrap.style.display = 'block';
+};
+
+// ============================================================
+// ✅ Open Merchant Modal
+// ============================================================
+async function openMerchant(bankCode) {
   const m = allMerchants.find(x => x.bank_code === bankCode);
   if (!m) return;
   currentModalMerchant = m;
-
   trackOfferEvent({ offerId: null, merchantId: m.id, eventType: 'click' });
+
+  // ✅ حماية: لو m.offers مش موجود، اعتبره فاضي
+  const offersCount = (m.offers || []).length;
 
   const rate = m.cashback_rate || 15;
   const tier = getTier(rate);
-  const logoHtml = m.logo_url
-    ? `<img src="${m.logo_url}" style="width:70px;height:70px;object-fit:cover;border-radius:16px;margin:0 auto 10px;display:block">`
-    : `<div style="font-size:60px;text-align:center">${m.icon || '🏪'}</div>`;
+  const isWarehouse = m.merchant_type === 'warehouse';
+  const logoHtml = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:70px;height:70px;object-fit:cover;border-radius:16px;margin:0 auto 10px;display:block">` : `<div style="font-size:60px;text-align:center">${escapeHtml(m.icon || '🏪')}</div>`;
 
-  $('modalMerchantName').innerHTML = `${logoHtml}<div style="text-align:center;margin-top:6px">${m.name}</div>`;
-  $('modalMerchantInfo').innerHTML = `${m.icon || '🏪'} • ${(m.offers || []).length} عرض • <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span> • كاش باك <strong>${rate}%</strong>${m.delivery_available ? ' • 🛵 توصيل متاح' : ''}`;
-  $('modalOffersList').innerHTML = (m.offers || []).length
-    ? m.offers.map((o, i) => {
-        const imgHtml = o.image_url
-          ? `<img src="${o.image_url}" style="width:100%;max-width:120px;height:80px;object-fit:cover;border-radius:8px;margin-bottom:6px">`
-          : '';
-        const descHtml = o.description ? `<p style="font-size:12px;color:#4b5563;margin-top:4px">${o.description}</p>` : '';
+  $('modalMerchantName').innerHTML = `${logoHtml}<div style="text-align:center;margin-top:6px">${escapeHtml(m.name)}</div>`;
+  // ✅ استخدمنا offersCount هنا بدل m.offers.length
+  $('modalMerchantInfo').innerHTML = `${escapeHtml(m.icon || '🏪')} • ${offersCount} عرض • <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span> • كاش باك <strong>${rate}%</strong>${m.delivery_available ? ' • 🛵 توصيل متاح' : ''}${isWarehouse ? ' • 📦 مخزن' : ''}`;
+
+  const offerViews = await getMerchantOffersViews(m.id).catch(() => ({}));
+  const sortedOffers = [...(m.offers || [])].sort((a, b) => (offerViews[b.id] || 0) - (offerViews[a.id] || 0));
+  const topOfferId = sortedOffers.length > 0 && (offerViews[sortedOffers[0].id] || 0) > 0 ? sortedOffers[0].id : null;
+
+  $('modalOffersList').innerHTML = (sortedOffers || []).length
+    ? sortedOffers.map((o, i) => {
+        const imgHtml = o.image_url ? `<img src="${escapeHtml(o.image_url)}" onclick="event.stopPropagation(); window.openImageLightbox('${escapeJs(o.image_url)}')" style="width:100%;max-width:220px;height:140px;object-fit:cover;border-radius:10px;margin-bottom:8px;cursor:zoom-in;display:block">` : '';
+        const descHtml = o.description ? `<p style="font-size:13px;color:#4b5563;margin-top:6px">${escapeHtml(o.description)}</p>` : '';
+        const priceHtml = o.price ? `<div style="font-size:15px;color:#10b981;font-weight:700;margin-bottom:4px">💰 ${parseFloat(o.price).toFixed(2)} ج</div>` : '';
+        const viewsCount = offerViews[o.id] || 0;
+        const viewsHtml = viewsCount > 0 ? `<span style="font-size:11px;color:#f59e0b;margin-right:8px">👁️ ${viewsCount} مشاهدة</span>` : '';
+        const hotBadge = o.id === topOfferId ? `<div style="background:#ff6b35;color:#fff;font-size:11px;padding:3px 10px;border-radius:20px;font-weight:700;display:inline-block;margin-bottom:6px">🔥 الأكثر مشاهدة</div>` : '';
+
         return `
-          <div style="background:#f9fafb;padding:14px;border-radius:12px;margin-bottom:10px;border-right:4px solid #ff6b35">
-            ${imgHtml}
+          <div onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(m.id)}')" style="background:#f9fafb;padding:16px;border-radius:14px;margin-bottom:14px;border-right:4px solid #ff6b35;cursor:pointer;transition:all 0.2s;box-shadow:0 2px 6px rgba(0,0,0,0.05)" onmouseover="this.style.background='#f0f4ff'" onmouseout="this.style.background='#f9fafb'">
+            ${hotBadge}${imgHtml}
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px">
               <div style="flex:1">
-                <h5 style="font-size:15px;margin-bottom:4px;color:var(--primary)">${o.title}</h5>
-                ${descHtml}
-                <p style="font-size:11px;color:#9ca3af">عرض ${i + 1} من ${m.offers.length}</p>
+                <h5 style="font-size:16px;margin-bottom:6px;color:var(--primary);font-weight:700">${escapeHtml(o.title)}</h5>
+                ${priceHtml}${descHtml}
+                <p style="font-size:11px;color:#9ca3af;margin-top:6px">عرض ${i + 1} من ${offersCount} • ${viewsHtml}</p>
               </div>
-              <div style="background:#1a2a6c;color:#fff;padding:6px 14px;border-radius:30px;font-weight:700;font-size:14px;white-space:nowrap">${o.discount}</div>
+              <div style="background:#1a2a6c;color:#fff;padding:8px 16px;border-radius:30px;font-weight:700;font-size:15px;white-space:nowrap">${escapeHtml(o.discount)}</div>
             </div>
           </div>`;
       }).join('')
@@ -408,12 +597,16 @@ function openMerchant(bankCode) {
   const actionsBar = document.createElement('div');
   actionsBar.className = 'modal-actions-bar';
   actionsBar.style.cssText = 'margin-top:16px;display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #eee;padding-top:14px';
-  actionsBar.innerHTML = `
-    ${m.phone ? `<button onclick="window.contactMerchant('${m.phone}','${m.id}')" style="flex:1;background:#10b981;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">📞 اتصل بالتاجر</button>` : ''}
-    ${m.lat && m.lng ? `<button onclick="window.openMerchantMap('${m.lat}','${m.lng}','${m.id}')" style="flex:1;background:#1a2a6c;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">📍 الموقع على الخريطة</button>` : ''}
-    ${m.delivery_available ? `<button onclick="window.contactDelivery('${m.delivery_phone || m.phone}','${m.id}')" style="flex:1;background:#ff6b35;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">🛵 اتصل للتوصيل</button>` : ''}
-  `;
-  modal.querySelector('.modal-box').appendChild(actionsBar);
+
+  if (m.lat && m.lng && m.merchant_type !== 'warehouse') {
+    actionsBar.innerHTML = `
+      <button onclick="window.openMerchantMap('${escapeJs(m.lat)}','${escapeJs(m.lng)}','${escapeJs(m.id)}')" style="flex:1;background:#1a2a6c;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">📍 الموقع على الخريطة</button>
+      ${m.delivery_available ? `<button onclick="window.contactDelivery('${escapeJs(m.delivery_phone || m.phone)}','${escapeJs(m.id)}')" style="flex:1;background:#ff6b35;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">🛵 اتصل للتوصيل</button>` : ''}
+    `;
+  } else if (m.delivery_available) {
+    actionsBar.innerHTML = `<button onclick="window.contactDelivery('${escapeJs(m.delivery_phone || m.phone)}','${escapeJs(m.id)}')" style="flex:1;background:#ff6b35;color:#fff;border:none;padding:12px;border-radius:30px;font-weight:600;cursor:pointer">🛵 اتصل للتوصيل</button>`;
+  }
+  if (actionsBar.innerHTML.trim()) modal.querySelector('.modal-box').appendChild(actionsBar);
 
   $('modalRatingsContent').innerHTML = '<p style="color:#9ca3af;font-size:13px;text-align:center">جاري التحميل...</p>';
   getMerchantRatings(m.id).then(ratings => {
@@ -422,32 +615,124 @@ function openMerchant(bankCode) {
     } else {
       $('modalRatingsContent').innerHTML = ratings.slice(0, 10).map(r => {
         const name = r.profiles?.name || 'عميل';
-        return `<div class="rating-item">
-          <div class="name">👤 ${name}</div>
-          <div class="stars-row">${'⭐'.repeat(r.stars)}</div>
-          ${r.comment ? `<div class="comment">${r.comment}</div>` : ''}
-          <div class="date">${new Date(r.created_at).toLocaleDateString('ar-EG')}</div>
-        </div>`;
+        return `<div class="rating-item"><div class="name">👤 ${escapeHtml(name)}</div><div class="stars-row">${'⭐'.repeat(r.stars)}</div>${r.comment ? `<div class="comment">${escapeHtml(r.comment)}</div>` : ''}<div class="date">${new Date(r.created_at).toLocaleDateString('ar-EG')}</div></div>`;
       }).join('');
     }
-  }).catch(() => {
-    $('modalRatingsContent').innerHTML = '<p style="color:#ef4444;font-size:12px">تعذر تحميل التقييمات</p>';
-  });
+  }).catch(() => { $('modalRatingsContent').innerHTML = '<p style="color:#ef4444;font-size:12px">تعذر تحميل التقييمات</p>'; });
 }
 
 function closeMerchantModal() {
   const modal = $('merchantModal');
+  if (!modal) return;
   modal.classList.remove('active');
   modal.style.display = 'none';
   currentModalMerchant = null;
 }
+window.closeMerchantModal = closeMerchantModal;
+function closeModal(e) { if (e && e.target && e.target.classList.contains('modal-overlay')) closeMerchantModal(); }
 
-function closeModal(e) {
-  if (e.target.classList.contains('modal-overlay')) closeMerchantModal();
+// ============================================================
+// ✅ Offer Full View
+// ============================================================
+window.openOfferFull = async function(offerId, merchantId) {
+  const o = allOffers.find(x => x.id === offerId);
+  if (!o) { toast('❌ العرض غير موجود', 'error'); return; }
+  let m = allMerchants.find(x => x.id === merchantId) || o.merchants;
+  if (!m) { toast('❌ التاجر غير موجود', 'error'); return; }
+
+  currentOfferFullData = { offer: o, merchant: m };
+  trackOfferEvent({ offerId: o.id, merchantId: m.id, eventType: 'view' });
+
+  let viewsCount = 0;
+  try { const views = await getMerchantOffersViews(m.id); viewsCount = views[o.id] || 0; } catch (e) { console.error(e); }
+
+  const logoHtml = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" alt="${escapeHtml(m.name)}">` : `<span style="font-size:20px">${escapeHtml(m.icon || '🏪')}</span>`;
+  $('offerFullMerchant').innerHTML = `${logoHtml}<span>${escapeHtml(m.name)}</span>`;
+
+  if (o.image_url) { $('offerFullImage').src = o.image_url; $('offerFullImageWrap').style.display = 'block'; }
+  else { $('offerFullImageWrap').style.display = 'none'; }
+
+  $('offerFullDiscount').innerText = o.discount || '---';
+  $('offerFullTitle').innerText = o.title || 'عرض';
+  if (o.price) { $('offerFullPrice').innerText = `💰 ${parseFloat(o.price).toFixed(2)} ج`; $('offerFullPrice').style.display = 'block'; }
+  else { $('offerFullPrice').style.display = 'none'; }
+  if (o.description) { $('offerFullDesc').innerText = o.description; $('offerFullDesc').style.display = 'block'; }
+  else { $('offerFullDesc').style.display = 'none'; }
+
+  $('offerFullStats').innerHTML = `<span>👁️ ${viewsCount} مشاهدة</span><span>🏪 ${escapeHtml(m.name)}</span>${m.delivery_available ? '<span>🛵 التوصيل متاح</span>' : ''}`;
+
+  const safeTitle = escapeJs(o.title || '');
+  const requestBtnHtml = `<button onclick="window.openRequestOfferModal('${escapeJs(o.id)}','${escapeJs(m.id || merchantId)}','${safeTitle}')" style="width:100%;background:linear-gradient(135deg,#ff6b35,#f7931e);color:#fff;border:none;padding:16px;border-radius:30px;font-weight:800;font-size:16px;cursor:pointer;margin-bottom:10px;box-shadow:0 4px 12px rgba(255,107,53,0.4)">📩 اطلب العرض ده</button>`;
+
+  let actionsHtml = '';
+  if (m.lat && m.lng && m.merchant_type !== 'warehouse') actionsHtml += `<button onclick="window.openMerchantMap('${escapeJs(m.lat)}','${escapeJs(m.lng)}','${escapeJs(m.id || merchantId)}')" style="background:#1a2a6c">📍 الموقع على الخريطة</button>`;
+  $('offerFullActions').innerHTML = requestBtnHtml + (actionsHtml || '');
+
+  const typeLabel = m.merchant_type === 'warehouse' ? '📦 مخزن' : (m.merchant_type === 'both' ? '🔄 محل ومخزن' : '🏪 محل');
+  $('offerFullMerchantInfo').innerHTML = `<div><strong>🏪 ${escapeHtml(m.name)}</strong> ${typeLabel}</div>${m.category ? `<div>📂 التصنيف: ${escapeHtml(m.category)}</div>` : ''}${m.lat && m.lng && m.merchant_type !== 'warehouse' ? `<div>📍 ${m.lat.toFixed(4)}, ${m.lng.toFixed(4)}</div>` : ''}<div>💰 نسبة الكاش باك: ${m.cashback_rate || 15}%</div>`;
+
+  const modal = $('offerFullModal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+  document.body.style.overflow = 'hidden';
+};
+
+window.closeOfferFull = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('offerFullModal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+  document.body.style.overflow = '';
+};
+
+// ============================================================
+// ✅ Request Offer Modal
+// ============================================================
+window.openRequestOfferModal = function(offerId, merchantId, offerTitle) {
+  $('reqOfferId').value = offerId;
+  $('reqOfferMerchantId').value = merchantId;
+  $('reqOfferTitle').innerText = offerTitle;
+  $('reqOfferNote').value = '';
+  $('reqOfferResult').innerText = '';
+  const modal = $('requestOfferModal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+};
+
+window.closeRequestOfferModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('requestOfferModal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+};
+
+async function handleSendOfferRequest() {
+  const offerId = $('reqOfferId').value;
+  const merchantId = $('reqOfferMerchantId').value;
+  const offerTitle = $('reqOfferTitle').innerText;
+  const note = $('reqOfferNote').value.trim();
+  const res = $('reqOfferResult');
+
+  if (!currentProfile || currentProfile.role !== 'customer') { res.style.color = '#ef4444'; res.innerText = '❌ لازم تسجل دخول كعميل'; return; }
+
+  const btn = $('sendOfferRequestBtn');
+  btn.disabled = true; btn.innerText = '⏳ جاري الإرسال...';
+
+  try {
+    await requestSpecificOffer({ offerId, merchantId, offerTitle, note });
+    res.style.color = '#10b981'; res.innerText = '✅ تم إرسال طلبك للتاجر';
+    setTimeout(() => {
+      window.closeRequestOfferModal();
+      btn.disabled = false; btn.innerText = '📩 إرسال الطلب';
+      if (currentProfile.role === 'customer') renderRequestsTab('offer');
+    }, 1500);
+  } catch (e) { res.style.color = '#ef4444'; res.innerText = '❌ ' + e.message; btn.disabled = false; btn.innerText = '📩 إرسال الطلب'; }
 }
 
 // ============================================================
-// Tabs
+// ✅ Tabs
 // ============================================================
 function updateTabsVisibility() {
   if (!currentProfile) return;
@@ -462,24 +747,32 @@ function updateTabsVisibility() {
 }
 
 function switchTab(name) {
-  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('#mainTabs .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab-content').forEach(c => {
     const isTarget = c.id === 'tab-' + name;
     c.classList.toggle('active', isTarget);
     c.style.display = isTarget ? 'block' : 'none';
   });
-  if (name === 'offers') renderOffersGrid();
+  
+  if (name === 'offers') { 
+    offersDisplayCount = 20; 
+    renderOffersGrid(); 
+    renderOffersSubCategories(); 
+  }
   if (name === 'invoice') renderInvoiceTab();
-  if (name === 'requests') renderRequestsTab();
+  if (name === 'special_requests') renderRequestsTab('special');
+  if (name === 'offer_requests') renderRequestsTab('offer');
   if (name === 'dashboard' && currentMerchant) renderDashboard();
   if (name === 'reports' && currentMerchant) renderReports('all');
   if (name === 'analytics' && currentMerchant) renderAnalyticsTab();
   if (name === 'admin') renderAdminSection('dashboard');
-  if (name === 'account') setTimeout(initAccountMapUI, 300);
+  if (name === 'account') {
+    setTimeout(initAccountMapUI, 300);
+    setTimeout(() => { if (typeof renderMyNotifications === 'function') renderMyNotifications(); }, 400);
+  }
 }
-
 // ============================================================
-// INVOICE
+// ✅ INVOICE
 // ============================================================
 async function renderInvoiceTab() {
   if (!currentProfile) return;
@@ -492,7 +785,70 @@ async function renderInvoiceTab() {
     $('merchantWalletsCard').style.display = 'none';
     $('merchantInvoicesCard').style.display = 'none';
   }
+  if (currentProfile.role === 'customer') await renderMyPendingInvoices();
   await renderMyWalletAndInvoices();
+}
+
+async function renderMyPendingInvoices() {
+  const el = $('customerPendingInvoicesList');
+  const card = $('customerPendingInvoicesCard');
+  if (!el || !card) return;
+
+  try {
+    myPendingInvoicesCache = await getMyPendingInvoices(currentProfile.phone);
+    if (!myPendingInvoicesCache.length) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    el.innerHTML = myPendingInvoicesCache.map(inv => {
+      const m = inv.merchants || {};
+      return `<div style="background:#fffbeb;padding:12px;border-radius:12px;margin-bottom:8px;border-right:4px solid #f59e0b">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <strong style="color:#92400e">📄 #${escapeHtml(inv.number)}</strong>
+          <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span>
+        </div>
+        <div style="font-size:13px;color:#6b7280;margin-top:4px">🏪 ${escapeHtml(m.icon || '🏪')} ${escapeHtml(m.name || '')}</div>
+        <div style="font-size:13px;color:#10b981;font-weight:700;margin-top:4px">💰 كاش باك متوقع: ${parseFloat(inv.cashback || 0).toFixed(2)} ج</div>
+        <div style="font-size:12px;color:#9ca3af;margin-top:2px">🕒 ${new Date(inv.created_at).toLocaleString('ar-EG')}</div>
+        <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+          <button class="admin-btn success" onclick="window.confirmInvoiceClick('${escapeJs(inv.id)}')">✅ استلمت البضاعة</button>
+          <button class="admin-btn danger" onclick="window.rejectInvoiceClick('${escapeJs(inv.id)}')">❌ مش استلمت</button>
+        </div>
+      </div>`;
+    }).join('');
+    updateInvoiceBadge();
+  } catch (e) {
+    console.error('Pending invoices error:', e);
+    card.style.display = 'none';
+  }
+}
+
+window.confirmInvoiceClick = async function(invoiceId) {
+  if (!confirm('متأكد إنك استلمت البضاعة؟')) return;
+  try {
+    await confirmInvoice(invoiceId);
+    toast('✅ تم تأكيد الفاتورة - الكاش باك اتضاف', 'success');
+    await renderInvoiceTab();
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+};
+
+window.rejectInvoiceClick = async function(invoiceId) {
+  const reason = prompt('اكتب سبب الرفض (اختياري):');
+  if (reason === null) return;
+  try {
+    await rejectInvoice(invoiceId, reason);
+    toast('❌ تم رفض الفاتورة', 'success');
+    await renderInvoiceTab();
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+};
+
+function updateInvoiceBadge() {
+  const badge = $('invoiceBadge');
+  if (!badge) return;
+  if (myPendingInvoicesCache.length > 0) {
+    badge.innerText = myPendingInvoicesCache.length > 9 ? '9+' : myPendingInvoicesCache.length;
+    badge.style.display = 'block';
+  } else {
+    badge.style.display = 'none';
+  }
 }
 
 async function renderMerchantInvoiceExtras() {
@@ -514,7 +870,7 @@ async function renderMerchantInvoiceExtras() {
     if (!wallets.length) el.innerHTML = '<p style="color:#6b7280;font-size:14px">لا يوجد أرصدة</p>';
     else el.innerHTML = wallets.map(w => `
       <div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #10b981">
-        <div style="font-weight:600">${w.profiles?.name || 'عميل'} (${w.profiles?.phone || '?'})</div>
+        <div style="font-weight:600">${escapeHtml(w.profiles?.name || 'عميل')} (${escapeHtml(w.profiles?.phone || '?')})</div>
         <div style="font-size:13px;color:#10b981;font-weight:600;margin-top:4px">💰 ${parseFloat(w.balance).toFixed(2)} ج</div>
       </div>`).join('');
   } catch (e) { console.error(e); }
@@ -523,11 +879,16 @@ async function renderMerchantInvoiceExtras() {
     const invoices = await getMerchantInvoices(currentMerchant.id);
     const el = $('merchantInvoicesList');
     if (!invoices.length) el.innerHTML = '<p style="color:#6b7280;font-size:14px">لا توجد فواتير</p>';
-    else el.innerHTML = invoices.map(inv => `
-      <div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #1a2a6c;font-size:13px">
-        <div><strong>📄 #${inv.number}</strong> <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span></div>
-        <div style="color:#6b7280;margin-top:2px">📱 ${inv.customer_phone} • 💵 ${parseFloat(inv.cashback).toFixed(2)} ج</div>
-      </div>`).join('');
+    else el.innerHTML = invoices.map(inv => {
+      const statusBadge = inv.confirmation_status === 'confirmed' ? '<span style="background:#d1fae5;color:#065f46;font-size:11px;padding:2px 8px;border-radius:20px">✅ مؤكد</span>' : inv.confirmation_status === 'rejected' ? '<span style="background:#fee2e2;color:#991b1b;font-size:11px;padding:2px 8px;border-radius:20px">❌ مرفوض</span>' : inv.confirmation_status === 'expired' ? '<span style="background:#f3f4f6;color:#6b7280;font-size:11px;padding:2px 8px;border-radius:20px">⏰ ملغي</span>' : '<span style="background:#fef3c7;color:#92400e;font-size:11px;padding:2px 8px;border-radius:20px">⏳ في الانتظار</span>';
+      return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #1a2a6c;font-size:13px">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <strong>📄 #${escapeHtml(inv.number)}</strong>
+          <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span>
+        </div>
+        <div style="color:#6b7280;margin-top:2px">📱 ${escapeHtml(inv.customer_phone || '')} • 💵 ${parseFloat(inv.cashback).toFixed(2)} ج ${statusBadge}</div>
+      </div>`;
+    }).join('');
   } catch (e) { console.error(e); }
 }
 
@@ -549,17 +910,16 @@ async function renderMyWalletAndInvoices() {
       el.innerHTML = active.length ? active.map(w => {
         const m = w.merchants || {};
         return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #10b981">
-          <div style="font-weight:600">${m.icon || '🏪'} ${m.name || ''}</div>
+          <div style="font-weight:600">${escapeHtml(m.icon || '🏪')} ${escapeHtml(m.name || '')}</div>
           <div style="font-size:14px;color:#10b981;font-weight:700;margin-top:4px">💰 ${parseFloat(w.balance).toFixed(2)} ج</div>
         </div>`;
       }).join('') : '<p style="color:#6b7280;font-size:14px">لا توجد أرصدة</p>';
 
       const sel = $('redeemMerchant');
-      sel.innerHTML = '<option value="">اختار المتجر</option>' +
-        active.filter(w => parseFloat(w.balance) > 0).map(w => {
-          const m = w.merchants || {};
-          return `<option value="${w.merchant_id}">${m.icon || ''} ${m.name || ''} - ${parseFloat(w.balance).toFixed(2)} ج</option>`;
-        }).join('');
+      sel.innerHTML = '<option value="">اختار المتجر</option>' + active.filter(w => parseFloat(w.balance) > 0).map(w => {
+        const m = w.merchants || {};
+        return `<option value="${escapeHtml(w.merchant_id)}">${escapeHtml(m.icon || '')} ${escapeHtml(m.name || '')} - ${parseFloat(w.balance).toFixed(2)} ج</option>`;
+      }).join('');
     } else {
       $('customerBalanceBanner').style.display = 'none';
       $('customerWalletsCard').style.display = 'none';
@@ -574,7 +934,7 @@ async function renderMyWalletAndInvoices() {
       $('customerInvoicesList').innerHTML = invoices.map(inv => {
         const m = inv.merchants || {};
         return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #1a2a6c;font-size:13px">
-          <div><strong>📄 #${inv.number}</strong> • ${m.icon || ''} ${m.name || ''}</div>
+          <div><strong>📄 #${escapeHtml(inv.number)}</strong> • ${escapeHtml(m.icon || '')} ${escapeHtml(m.name || '')}</div>
           <div style="color:#6b7280;margin-top:2px">💰 ${parseFloat(inv.amount).toFixed(2)} ج • كاش باك ${parseFloat(inv.cashback).toFixed(2)} ج</div>
         </div>`;
       }).join('');
@@ -586,10 +946,17 @@ async function handleSubmitInvoice() {
   const num = $('invNumber').value.trim();
   const phone = $('invCustomerPhone').value.trim();
   const amount = parseFloat($('invAmount').value);
+  const usedCashback = parseFloat($('invUsedCashback')?.value) || 0;
   const bankCode = $('invBankCode') ? getRealValue('invBankCode') : '';
   const res = $('invoiceResult');
 
   if (!num || !phone || !amount || amount <= 0) { res.style.color = '#ef4444'; res.innerText = '❌ املأ البيانات'; return; }
+  if (usedCashback > amount) { res.style.color = '#ef4444'; res.innerText = '❌ رصيد الكاش باك أكبر من مبلغ الفاتورة'; return; }
+
+  try {
+    const check = await checkCustomerPhone(phone);
+    if (!check || !check.ok) { res.style.color = '#ef4444'; res.innerText = '❌ ' + (check?.error || 'الرقم ده مش مسجل كعميل'); return; }
+  } catch (err) { res.style.color = '#ef4444'; res.innerText = '❌ فشل التحقق من الرقم'; return; }
 
   const isMerchant = currentProfile.role === 'merchant' && currentMerchant;
   if (!isMerchant && !bankCode) { res.style.color = '#ef4444'; res.innerText = '❌ ادخل البنكود'; return; }
@@ -598,13 +965,13 @@ async function handleSubmitInvoice() {
     let merchantId = null;
     let merchantName = '';
     if (isMerchant) {
-      const r = await createInvoice({ number: num, customerPhone: phone, amount, merchantId: currentMerchant.id });
+      await createInvoice({ number: num, customerPhone: phone, amount, merchantId: currentMerchant.id, usedCashback });
       merchantId = currentMerchant.id;
       merchantName = currentMerchant.name;
-      res.style.color = '#10b981'; res.innerText = `✅ كاش باك ${parseFloat(r.cashback).toFixed(2)} ج`;
+      res.style.color = '#10b981'; res.innerText = `✅ تم رفع الفاتورة - في انتظار تأكيد العميل`;
     } else {
-      const r = await createInvoiceByBankCode({ number: num, customerPhone: phone, amount, bankCode });
-      res.style.color = '#10b981'; res.innerText = `✅ كاش باك ${parseFloat(r.cashback).toFixed(2)} ج`;
+      await createInvoiceByBankCode({ number: num, customerPhone: phone, amount, bankCode, usedCashback });
+      res.style.color = '#10b981'; res.innerText = `✅ تم رفع الفاتورة - في انتظار تأكيد العميل`;
       const m = allMerchants.find(x => (x.bank_code || '').toUpperCase() === bankCode.toUpperCase());
       if (m) { merchantId = m.id; merchantName = m.name; }
     }
@@ -621,6 +988,7 @@ async function handleSubmitInvoice() {
     }
 
     $('invNumber').value = ''; $('invCustomerPhone').value = ''; $('invAmount').value = '';
+    if ($('invUsedCashback')) $('invUsedCashback').value = '';
     if ($('invBankCode')) { $('invBankCode').value = ''; $('invBankCode').dataset.realValue = ''; }
     setTimeout(() => renderInvoiceTab(), 1500);
   } catch (e) { res.style.color = '#ef4444'; res.innerText = '❌ ' + e.message; }
@@ -631,7 +999,6 @@ async function handleRedeem() {
   const original = parseFloat($('redeemOriginal').value);
   const amount = parseFloat($('redeemAmount').value);
   const res = $('redeemResult');
-
   if (!merchantId || !original || !amount || amount <= 0) { res.style.color = '#ef4444'; res.innerText = '❌ املأ البيانات'; return; }
 
   try {
@@ -643,7 +1010,7 @@ async function handleRedeem() {
 }
 
 // ============================================================
-// RATINGS
+// ✅ RATINGS
 // ============================================================
 async function handleSubmitRating() {
   const res = $('ratingResult');
@@ -666,7 +1033,7 @@ async function handleSubmitRating() {
 }
 
 // ============================================================
-// REQUESTS
+// ✅ REQUESTS (SPLIT INTO special / offer)
 // ============================================================
 function handleReqImage(e) {
   const file = e.target.files[0];
@@ -695,29 +1062,43 @@ async function handleSendRequest() {
     $('reqProduct').value = ''; $('reqDetails').value = '';
     $('reqFileName').innerText = 'لم يتم اختيار ملف';
     $('reqImagePreview').style.display = 'none'; uploadedReqImage = null;
-    setTimeout(() => renderRequestsTab(), 1000);
+    setTimeout(() => renderRequestsTab('special'), 1000);
   } catch (e) { res.style.color = '#ef4444'; res.innerText = '❌ ' + e.message; }
 }
 
-async function renderRequestsTab() {
+async function renderRequestsTab(type) {
   if (!currentProfile) return;
+  if (type !== 'special' && type !== 'offer') type = 'special';
+
   if (currentProfile.role === 'merchant' && currentMerchant) {
     $('requestFormCard').style.display = 'none';
     $('reqStatsWrapper').style.display = 'none';
     $('myRequestsList').innerHTML = '';
+    $('myOfferRequestsWrapper').style.display = 'none';
     $('merchantRequestsWrapper').style.display = 'block';
-    await renderMerchantRequestsList();
+    $('offerRequestsWrapper').style.display = 'block';
+
+    if (type === 'special') { try { await renderMerchantRequestsList(); } catch (e) { console.error(e); } }
+    else { try { await renderMerchantOfferRequestsList(); } catch (e) { console.error(e); } }
   } else if (currentProfile.role === 'customer') {
     $('requestFormCard').style.display = 'block';
     $('reqStatsWrapper').style.display = 'block';
     $('merchantRequestsWrapper').style.display = 'none';
-    await renderMyRequests();
+    $('offerRequestsWrapper').style.display = 'none';
+    $('myOfferRequestsWrapper').style.display = 'block';
+
+    if (type === 'special') { try { await renderMyRequests(); } catch (e) { console.error(e); } }
+    else { try { await renderMyOfferRequests(); } catch (e) { console.error(e); } }
   } else {
     $('requestFormCard').style.display = 'none';
     $('reqStatsWrapper').style.display = 'none';
     $('merchantRequestsWrapper').style.display = 'none';
+    $('offerRequestsWrapper').style.display = 'none';
+    $('myOfferRequestsWrapper').style.display = 'none';
     $('myRequestsList').innerHTML = '<div class="no-requests">مش مسجل كعميل أو تاجر</div>';
   }
+
+  setTimeout(updateOfferReqBadge, 300);
 }
 
 async function renderMyRequests() {
@@ -744,55 +1125,242 @@ async function renderMyRequests() {
     const respHtml = responses.length ? responses.map(r => {
       const m = r.merchants || {};
       const isAccepted = req.accepted_response_id === r.id;
-      const imageHtml = r.image_url
-        ? `<img src="${r.image_url}" style="width:100%;max-width:150px;border-radius:10px;margin:6px 0;border:2px solid #eee" onerror="this.style.display='none'">` : '';
-      const acceptBtn = isAccepted
-        ? `<button class="accept-btn" style="background:#94a3b8;cursor:not-allowed">✅ مقبول</button>`
-        : (req.status === 'accepted' ? '' : `<button class="accept-btn" onclick="window.acceptOfferClick('${req.id}','${r.id}')">قبول</button>`);
-      const msgs = (r.customer_messages || []).map(msg =>
-        `<div style="background:#dbeafe;padding:6px 10px;border-radius:8px;margin:4px 0;font-size:12px"><strong>👤 أنت:</strong> ${msg.text}</div>`
-      ).join('');
-      const replyHtml = r.merchant_reply
-        ? `<div style="background:#fef3c7;padding:6px 10px;border-radius:8px;margin:4px 0;font-size:12px"><strong>🏪 ${m.name || ''}:</strong> ${r.merchant_reply}</div>` : '';
+      const imageHtml = r.image_url ? `<img src="${escapeHtml(r.image_url)}" style="width:100%;max-width:150px;border-radius:10px;margin:6px 0;border:2px solid #eee" onerror="this.style.display='none'">` : '';
+      const acceptBtn = isAccepted ? `<button class="accept-btn" style="background:#94a3b8;cursor:not-allowed">✅ مقبول</button>` : (req.status === 'accepted' ? '' : `<button class="accept-btn" onclick="window.acceptOfferClick('${escapeJs(req.id)}','${escapeJs(r.id)}')">قبول</button>`);
+      const msgs = (r.customer_messages || []).map(msg => `<div style="background:#dbeafe;padding:6px 10px;border-radius:8px;margin:4px 0;font-size:12px"><strong>👤 أنت:</strong> ${escapeHtml(msg.text)}</div>`).join('');
+      const replyHtml = r.merchant_reply ? `<div style="background:#fef3c7;padding:6px 10px;border-radius:8px;margin:4px 0;font-size:12px"><strong>🏪 ${escapeHtml(m.name || '')}:</strong> ${escapeHtml(r.merchant_reply)}</div>` : '';
 
       return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-top:8px;border-right:4px solid var(--primary)">
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-          <strong style="color:var(--primary)">🏪 ${m.name || ''}</strong>
+          <strong style="color:var(--primary)">🏪 ${escapeHtml(m.name || '')}</strong>
           <span style="color:#ff6b35;font-weight:700">💰 ${parseFloat(r.price || 0).toFixed(0)} ج</span>
         </div>
         ${imageHtml}
-        <div style="font-size:13px;color:#4b5563;margin-top:4px">${r.message || ''}</div>
+        <div style="font-size:13px;color:#4b5563;margin-top:4px">${escapeHtml(r.message || '')}</div>
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
           ${m.lat && m.lng ? `<button class="admin-btn primary" onclick="window.open('https://www.google.com/maps?q=${m.lat},${m.lng}','_blank')">📍</button>` : ''}
           ${acceptBtn}
-          <button class="admin-btn purple" onclick="window.askImageClick('${r.id}')">📸 اسأل عن صورة</button>
+          <button class="admin-btn purple" onclick="window.askImageClick('${escapeJs(r.id)}')">📸 اسأل عن صورة</button>
         </div>
         ${msgs}${replyHtml}
       </div>`;
     }).join('') : '<div style="color:#92400e;text-align:center;padding:10px">⏳ جاري انتظار رد التجار...</div>';
 
-    const custImg = req.image_url
-      ? `<img src="${req.image_url}" style="width:100%;max-width:200px;border-radius:10px;margin:6px 0;border:2px solid #ddd">` : '';
+    const custImg = req.image_url ? `<img src="${escapeHtml(req.image_url)}" style="width:100%;max-width:200px;border-radius:10px;margin:6px 0;border:2px solid #ddd">` : '';
 
     let actions = '';
     if (req.status === 'pending' || req.status === 'responded') {
-      actions = `<button class="admin-btn danger" onclick="window.cancelReqClick('${req.id}')" style="margin-top:8px">🚫 إلغاء</button>`;
+      actions = `<button class="admin-btn danger" onclick="window.cancelReqClick('${escapeJs(req.id)}')" style="margin-top:8px">🚫 إلغاء</button>`;
     } else if (req.status === 'accepted' || req.status === 'cancelled') {
-      actions = `<button class="admin-btn danger" onclick="window.deleteReqClick('${req.id}')" style="margin-top:8px">🗑️ حذف</button>`;
+      actions = `<button class="admin-btn danger" onclick="window.deleteReqClick('${escapeJs(req.id)}')" style="margin-top:8px">🗑️ حذف</button>`;
     }
 
     return `<div class="card" style="padding:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
-        <h4 style="margin:0">📦 ${req.product}</h4>${statusBadge}
+        <h4 style="margin:0">📦 ${escapeHtml(req.product)}</h4>${statusBadge}
       </div>
       ${custImg}
-      <div style="color:#4b5563;font-size:14px;margin:6px 0">${req.details || ''}</div>
+      <div style="color:#4b5563;font-size:14px;margin:6px 0">${escapeHtml(req.details || '')}</div>
       <div style="font-size:12px;color:#6b7280">🕒 ${new Date(req.created_at).toLocaleString('ar-EG')}</div>
       ${responses.length ? `<div style="font-size:12px;color:#6b7280;margin-top:6px">💬 ${responses.length} تاجر رد</div>` : ''}
       ${respHtml}${actions}
     </div>`;
   }).join('');
 }
+
+async function renderMyOfferRequests() {
+  const el = $('myOfferRequestsList');
+  if (!el) return;
+  el.innerHTML = '<p style="color:#6b7280;text-align:center;padding:20px">⏳ جاري التحميل...</p>';
+
+  try {
+    myOfferRequestsCache = await getMyOfferRequests();
+    if (!myOfferRequestsCache.length) { el.innerHTML = '<div class="no-requests">لا توجد طلبات عروض</div>'; return; }
+
+    el.innerHTML = myOfferRequestsCache.map(req => {
+      const m = req.merchants || {};
+      const statusBadge = getStatusBadge(req.status);
+
+      let responseHtml = '';
+      if (req.offer_response === 'available') {
+        responseHtml = `<div style="background:#d1fae5;padding:10px;border-radius:10px;margin-top:8px;border-right:4px solid #10b981">
+          <div style="font-size:13px;color:#065f46;font-weight:700">✅ التاجر رد: متاح</div>
+          ${req.offer_reply ? `<div style="font-size:13px;color:#065f46;margin-top:4px">💬 ${escapeHtml(req.offer_reply)}</div>` : ''}
+          ${m.phone ? `<div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+            <a href="tel:${escapeHtml(m.phone)}" style="background:#10b981;color:#fff;text-decoration:none;padding:8px 14px;border-radius:20px;font-size:12px;font-weight:700">📞 اتصل</a>
+            ${m.whatsapp ? `<a href="https://wa.me/${escapeHtml(m.whatsapp)}" target="_blank" style="background:#25D366;color:#fff;text-decoration:none;padding:8px 14px;border-radius:20px;font-size:12px;font-weight:700">💬 واتساب</a>` : ''}
+          </div>` : ''}
+        </div>`;
+      } else if (req.offer_response === 'unavailable') {
+        responseHtml = `<div style="background:#fee2e2;padding:10px;border-radius:10px;margin-top:8px;border-right:4px solid #ef4444">
+          <div style="font-size:13px;color:#991b1b;font-weight:700">❌ التاجر رد: مش متاح حالياً</div>
+          ${req.offer_reply ? `<div style="font-size:13px;color:#991b1b;margin-top:4px">💬 ${escapeHtml(req.offer_reply)}</div>` : ''}
+        </div>`;
+      } else {
+        responseHtml = `<div style="color:#92400e;text-align:center;padding:10px;font-size:13px">⏳ في انتظار رد التاجر...</div>`;
+      }
+
+      let actions = '';
+      if (req.status === 'pending') {
+        actions = `<button class="admin-btn danger" onclick="window.cancelOfferReqClick('${escapeJs(req.id)}')" style="margin-top:8px">🚫 إلغاء</button>`;
+      } else if (req.status === 'responded' || req.status === 'cancelled') {
+        actions = `<button class="admin-btn danger" onclick="window.deleteOfferReqClick('${escapeJs(req.id)}')" style="margin-top:8px">🗑️ حذف</button>`;
+      }
+
+      return `<div class="card" style="padding:14px;border-right:4px solid #ff6b35">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+          <h4 style="margin:0">🎁 ${escapeHtml(req.product)}</h4>${statusBadge}
+        </div>
+        <div style="font-size:13px;color:#6b7280;margin-top:6px">🏪 التاجر: ${escapeHtml(m.name || '')}</div>
+        ${req.details ? `<div style="font-size:13px;color:#4b5563;margin-top:6px">📝 ${escapeHtml(req.details)}</div>` : ''}
+        <div style="font-size:12px;color:#9ca3af;margin-top:4px">🕒 ${new Date(req.created_at).toLocaleString('ar-EG')}</div>
+        ${responseHtml}${actions}
+      </div>`;
+    }).join('');
+  } catch (e) { el.innerHTML = '<p style="color:#ef4444;text-align:center;padding:20px">❌ ' + e.message + '</p>'; }
+}
+
+async function renderMerchantRequestsList() {
+  const el = $('merchantRequestsList');
+  if (!el) return;
+  try {
+    const requests = await getMerchantRequests(currentMerchant.id, currentMerchant.category);
+    if (!requests.length) { el.innerHTML = '<p style="color:#6b7280;font-size:14px;text-align:center;padding:20px">مفيش طلبات 😴</p>'; return; }
+    
+    el.innerHTML = requests.map(req => {
+      const myReply = (req.request_responses || []).find(r => r.merchant_id === currentMerchant.id);
+      const statusBadge = getStatusBadge(req.status);
+      const imageHtml = req.image_url ? `<img src="${escapeHtml(req.image_url)}" style="width:100%;max-width:180px;border-radius:10px;margin:8px 0;border:2px solid #ddd">` : '';
+
+      const customerMsgs = myReply && myReply.customer_messages && myReply.customer_messages.length
+        ? `<div style="background:#dbeafe;padding:8px;border-radius:8px;margin-top:8px">
+            <div style="font-size:11px;color:#1e40af;font-weight:700">👤 رسائل العميل:</div>
+            ${myReply.customer_messages.map(m => `<div style="font-size:12px;color:#1e40af">• ${escapeHtml(m.text)}</div>`).join('')}
+          </div>` : '';
+
+      let replyHtml = '';
+      if (myReply) {
+        replyHtml = `<div style="background:#d1fae5;padding:10px;border-radius:10px;margin-top:8px">
+          <div style="font-size:12px;color:#065f46;font-weight:700">✅ ردك:</div>
+          <div style="font-size:14px;color:#065f46;margin-top:4px">💰 ${parseFloat(myReply.price).toFixed(0)} ج</div>
+          <div style="font-size:13px;color:#065f46">${escapeHtml(myReply.message)}</div>
+          ${myReply.image_url ? `<img src="${escapeHtml(myReply.image_url)}" style="width:100%;max-width:140px;border-radius:8px;margin-top:6px">` : ''}
+        </div>`;
+      }
+
+      return `<div style="background:#f9fafb;padding:14px;border-radius:12px;margin-bottom:12px;border-right:4px solid var(--success)">
+        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <h5 style="color:var(--primary);margin:0">📦 ${escapeHtml(req.product)}</h5>${statusBadge}
+        </div>
+        <div style="font-size:13px;color:#4b5563;margin-top:6px">${escapeHtml(req.details || '')}</div>
+        ${imageHtml}
+        <div style="font-size:12px;color:#6b7280;margin-top:4px">🕒 ${new Date(req.created_at).toLocaleString('ar-EG')}</div>
+        ${customerMsgs}${replyHtml}
+        <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
+          ${!myReply ? `<button class="admin-btn primary" onclick="window.replyToReq('${escapeJs(req.id)}')">📩 الرد</button>` : ''}
+          ${myReply ? `<button class="admin-btn purple" onclick="window.sendExtraImage('${escapeJs(myReply.id)}')">📸 صورة إضافية</button>` : ''}
+          <button class="admin-btn danger" onclick="window.hideReq('${escapeJs(req.id)}')">🗑️ مسح</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch (e) { el.innerHTML = '<p style="color:#ef4444;font-size:14px">❌ ' + e.message + '</p>'; }
+}
+
+async function renderMerchantOfferRequestsList() {
+  const el = $('merchantOfferRequestsList');
+  if (!el) return;
+  el.innerHTML = '<p style="color:#6b7280;text-align:center;padding:20px">⏳ جاري التحميل...</p>';
+
+  try {
+    const requests = await getMerchantOfferRequests(currentMerchant.id);
+    if (!requests.length) { el.innerHTML = '<p style="color:#6b7280;font-size:14px;text-align:center;padding:20px">مفيش طلبات عروض 😴</p>'; return; }
+
+    const pending = requests.filter(r => !r.offer_response);
+    const answered = requests.filter(r => r.offer_response);
+
+    let html = '';
+    if (pending.length) {
+      html += `<h5 style="color:#ff6b35;margin:10px 0 8px">📥 طلبات جديدة (${pending.length})</h5>`;
+      html += pending.map(req => renderOfferRequestCard(req)).join('');
+    }
+    if (answered.length) {
+      html += `<h5 style="color:#10b981;margin:20px 0 8px">✅ تم الرد عليها (${answered.length})</h5>`;
+      html += answered.map(req => renderOfferRequestCard(req)).join('');
+    }
+    el.innerHTML = html;
+  } catch (e) { el.innerHTML = '<p style="color:#ef4444;text-align:center;padding:20px">❌ ' + e.message + '</p>'; }
+  updateOfferReqBadge();
+}
+
+function renderOfferRequestCard(req) {
+  const statusBadge = getStatusBadge(req.status);
+  const custName = req.customer_name || 'عميل';
+  const custPhone = req.customer_phone || '';
+
+  let responseHtml = '';
+  if (req.offer_response) {
+    const isAvail = req.offer_response === 'available';
+    responseHtml = `<div style="background:${isAvail ? '#d1fae5' : '#fee2e2'};padding:10px;border-radius:10px;margin-top:8px">
+      <div style="font-size:13px;color:${isAvail ? '#065f46' : '#991b1b'};font-weight:700">${isAvail ? '✅ رديت: متاح' : '❌ رديت: مش متاح'}</div>
+      ${req.offer_reply ? `<div style="font-size:13px;color:${isAvail ? '#065f46' : '#991b1b'};margin-top:4px">💬 ${escapeHtml(req.offer_reply)}</div>` : ''}
+    </div>`;
+  }
+
+  let actionsHtml = '';
+  if (!req.offer_response) {
+    actionsHtml = `<div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
+        <button class="admin-btn success" onclick="window.replyOfferReqClick('${escapeJs(req.id)}', true)">✅ متاح</button>
+        <button class="admin-btn danger" onclick="window.replyOfferReqClick('${escapeJs(req.id)}', false)">❌ مش متاح</button>
+      </div>`;
+  }
+
+  const phoneHtml = custPhone
+    ? `<div style="margin-top:4px">📱 <a href="tel:${escapeHtml(custPhone)}" style="color:var(--primary);font-weight:700">${escapeHtml(custPhone)}</a></div>`
+    : `<div style="margin-top:4px;color:#9ca3af;font-size:12px">🔒 رقم العميل هيظهر بعد ما ترد "متاح"</div>`;
+
+  return `<div style="background:#f9fafb;padding:14px;border-radius:12px;margin-bottom:12px;border-right:4px solid ${req.offer_response ? '#10b981' : '#ff6b35'}">
+    <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+      <h5 style="color:var(--primary);margin:0">🎁 ${escapeHtml(req.product)}</h5>${statusBadge}
+    </div>
+    <div style="background:#fff;padding:10px;border-radius:8px;margin-top:8px;font-size:13px">
+      <div><strong>👤 ${escapeHtml(custName)}</strong></div>
+      ${phoneHtml}
+    </div>
+    ${req.details ? `<div style="font-size:13px;color:#4b5563;margin-top:8px;background:#fef3c7;padding:8px;border-radius:8px">📝 ${escapeHtml(req.details)}</div>` : ''}
+    <div style="font-size:12px;color:#9ca3af;margin-top:6px">🕒 ${new Date(req.created_at).toLocaleString('ar-EG')}</div>
+    ${responseHtml}${actionsHtml}
+  </div>`;
+}
+
+window.replyOfferReqClick = async function(requestId, available) {
+  const replyText = prompt(available ? 'اكتب رسالة للعميل (اختياري):' : 'اكتب سبب عدم التوفر (اختياري):', available ? 'متوفر، تعالى خده' : 'مش متاح حالياً');
+  if (replyText === null) return;
+
+  try {
+    await replyToOfferRequest({ requestId, available, replyText });
+    toast(available ? '✅ تم إرسال الرد' : '❌ تم إرسال الرد', 'success');
+    await new Promise(r => setTimeout(r, 500));
+    await renderMerchantOfferRequestsList();
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+};
+
+window.cancelOfferReqClick = async function(requestId) {
+  if (!confirm('متأكد من إلغاء الطلب؟')) return;
+  try {
+    await cancelOfferRequest(requestId);
+    toast('✅ تم الإلغاء', 'success');
+    renderMyOfferRequests();
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+};
+
+window.deleteOfferReqClick = async function(requestId) {
+  if (!confirm('متأكد من الحذف؟')) return;
+  try {
+    await deleteOfferRequest(requestId);
+    toast('✅ تم الحذف', 'success');
+    renderMyOfferRequests();
+  } catch (e) { toast('❌ ' + e.message, 'error'); }
+};
 
 function getStatusBadge(status) {
   const map = {
@@ -806,19 +1374,19 @@ function getStatusBadge(status) {
 
 async function acceptOfferClick(reqId, respId) {
   if (!confirm('متأكد من قبول العرض؟')) return;
-  try { await acceptOffer({ requestId: reqId, responseId: respId }); toast('✅ تم قبول العرض', 'success'); renderRequestsTab(); }
+  try { await acceptOffer({ requestId: reqId, responseId: respId }); toast('✅ تم قبول العرض', 'success'); renderRequestsTab('special'); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function cancelReqClick(reqId) {
   if (!confirm('متأكد من الإلغاء؟')) return;
-  try { await cancelRequest(reqId); renderRequestsTab(); }
+  try { await cancelRequest(reqId); renderRequestsTab('special'); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function deleteReqClick(reqId) {
   if (!confirm('متأكد من الحذف؟')) return;
-  try { await deleteRequest(reqId); renderRequestsTab(); }
+  try { await deleteRequest(reqId); renderRequestsTab('special'); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
@@ -831,58 +1399,8 @@ async function askImageClick(respId) {
   try {
     await askMerchantForImage({ responseId: respId, message: msg, existingMessages: resp.customer_messages || [] });
     toast('✅ تم إرسال الرسالة', 'success');
-    renderRequestsTab();
+    renderRequestsTab('special');
   } catch (e) { toast('❌ ' + e.message, 'error'); }
-}
-
-async function renderMerchantRequestsList() {
-  const el = $('merchantRequestsList');
-  try {
-    const requests = await getMerchantRequests(currentMerchant.id, currentMerchant.category);
-    if (!requests.length) {
-      el.innerHTML = '<p style="color:#6b7280;font-size:14px;text-align:center;padding:20px">مفيش طلبات 😴</p>';
-      return;
-    }
-    el.innerHTML = requests.map(req => {
-      const myReply = (req.request_responses || []).find(r => r.merchant_id === currentMerchant.id);
-      const statusBadge = getStatusBadge(req.status);
-      const imageHtml = req.image_url
-        ? `<img src="${req.image_url}" style="width:100%;max-width:180px;border-radius:10px;margin:8px 0;border:2px solid #ddd">` : '';
-
-      const customerMsgs = myReply && myReply.customer_messages && myReply.customer_messages.length
-        ? `<div style="background:#dbeafe;padding:8px;border-radius:8px;margin-top:8px">
-            <div style="font-size:11px;color:#1e40af;font-weight:700">👤 رسائل العميل:</div>
-            ${myReply.customer_messages.map(m => `<div style="font-size:12px;color:#1e40af">• ${m.text}</div>`).join('')}
-          </div>` : '';
-
-      let replyHtml = '';
-      if (myReply) {
-        replyHtml = `<div style="background:#d1fae5;padding:10px;border-radius:10px;margin-top:8px">
-          <div style="font-size:12px;color:#065f46;font-weight:700">✅ ردك:</div>
-          <div style="font-size:14px;color:#065f46;margin-top:4px">💰 ${parseFloat(myReply.price).toFixed(0)} ج</div>
-          <div style="font-size:13px;color:#065f46">${myReply.message}</div>
-          ${myReply.image_url ? `<img src="${myReply.image_url}" style="width:100%;max-width:140px;border-radius:8px;margin-top:6px">` : ''}
-        </div>`;
-      }
-
-      return `<div style="background:#f9fafb;padding:14px;border-radius:12px;margin-bottom:12px;border-right:4px solid var(--success)">
-        <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-          <h5 style="color:var(--primary);margin:0">📦 ${req.product}</h5>${statusBadge}
-        </div>
-        <div style="font-size:13px;color:#4b5563;margin-top:6px">${req.details || ''}</div>
-        ${imageHtml}
-        <div style="font-size:12px;color:#6b7280;margin-top:4px">🕒 ${new Date(req.created_at).toLocaleString('ar-EG')}</div>
-        ${customerMsgs}${replyHtml}
-        <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap">
-          ${!myReply ? `<button class="admin-btn primary" onclick="window.replyToReq('${req.id}')">📩 الرد</button>` : ''}
-          ${myReply ? `<button class="admin-btn purple" onclick="window.sendExtraImage('${myReply.id}')">📸 صورة إضافية</button>` : ''}
-          <button class="admin-btn danger" onclick="window.hideReq('${req.id}')">🗑️ مسح</button>
-        </div>
-      </div>`;
-    }).join('');
-  } catch (e) {
-    el.innerHTML = '<p style="color:#ef4444;font-size:14px">❌ ' + e.message + '</p>';
-  }
 }
 
 async function replyToReq(reqId) {
@@ -896,7 +1414,7 @@ async function replyToReq(reqId) {
   try {
     await replyToRequest({ requestId: reqId, merchantId: currentMerchant.id, price: p, message, imageBase64 });
     toast('✅ تم إرسال ردك', 'success');
-    renderRequestsTab();
+    renderRequestsTab('special');
   } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
@@ -907,7 +1425,7 @@ async function sendExtraImage(responseId) {
   try {
     await merchantSendExtraImage({ responseId, imageBase64, message });
     toast('✅ تم إرسال الصورة', 'success');
-    renderRequestsTab();
+    renderRequestsTab('special');
   } catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
@@ -928,12 +1446,210 @@ function pickImage() {
 
 async function hideReq(reqId) {
   if (!confirm('مسح الطلب من عندك؟')) return;
-  try { await hideRequestForMerchant(reqId, currentMerchant.id); renderRequestsTab(); }
+  try { await hideRequestForMerchant(reqId, currentMerchant.id); renderRequestsTab('special'); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 // ============================================================
-// MERCHANT LOGO
+// ✅ Badge Update
+// ============================================================
+async function updateOfferReqBadge() {
+  const mainBadge = $('mainReqBadge');
+  const subBadge = $('offerReqBadge');
+
+  if (!currentProfile || currentProfile.role !== 'merchant' || !currentMerchant) {
+    if (mainBadge) mainBadge.style.display = 'none';
+    if (subBadge) subBadge.style.display = 'none';
+    return;
+  }
+
+  await notifications.requestNotificationPermission();
+
+  try {
+    const result = await notifications.checkMerchantNewRequests(currentMerchant.id, currentMerchant.category);
+
+    if (mainBadge) {
+      if (result.pendingSpecial > 0) {
+        mainBadge.innerText = result.pendingSpecial > 9 ? '9+' : result.pendingSpecial;
+        mainBadge.style.display = 'block';
+      } else { mainBadge.style.display = 'none'; }
+    }
+
+    if (subBadge) {
+      if (result.pendingOffers > 0) {
+        subBadge.innerText = result.pendingOffers > 9 ? '9+' : result.pendingOffers;
+        subBadge.style.display = 'block';
+      } else { subBadge.style.display = 'none'; }
+    }
+  } catch (e) {
+    console.error('Badge error:', e);
+    if (mainBadge) mainBadge.style.display = 'none';
+    if (subBadge) subBadge.style.display = 'none';
+  }
+}
+
+// ============================================================
+// ✅ Notification Polling System
+// ============================================================
+function startNotificationPolling() {
+  if (notificationPollingTimer) clearInterval(notificationPollingTimer);
+
+  notificationPollingTimer = setInterval(async () => {
+    if (!currentProfile) return;
+    try {
+      await notifications.checkAdminNotifications();
+
+      if (currentProfile.role === 'merchant' && currentMerchant) {
+        await updateOfferReqBadge();
+      } else if (currentProfile.role === 'customer') {
+        await notifications.checkCustomerPendingInvoices(currentProfile.phone);
+        await notifications.checkCustomerOfferReplies(currentProfile.id); 
+      }
+    } catch (e) {
+      console.error('Polling error:', e);
+    }
+  }, 45000);
+}
+
+function stopNotificationPolling() {
+  if (notificationPollingTimer) {
+    clearInterval(notificationPollingTimer);
+    notificationPollingTimer = null;
+  }
+}
+window.pamigoStopPolling = stopNotificationPolling;
+
+// ============================================================
+// ✅ Push Notifications Setup
+// ============================================================
+const VAPID_PUBLIC_KEY = 'BKsWzw5QPTXlsyS6hmW-jvmaSE4ZqFLlOXPpWQrywKbWWy-G1ZVKzwrxHWd8k7J93zwNMpPce2AabCzPnehjXpA';
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/\-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+async function initPushNotifications() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    console.log('Push notifications are not supported');
+    return;
+  }
+
+  try {
+    const registration = await navigator.serviceWorker.register('/sw.js');
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') return;
+
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+    }
+
+    if (subscription && currentProfile) {
+      const subData = JSON.parse(JSON.stringify(subscription));
+      const { error } = await supabase
+        .from('push_subscriptions')
+        .upsert(
+          { user_id: currentProfile.id, subscription: subData },
+          { onConflict: 'user_id' }
+        );
+      
+      if (error) console.error('Error saving subscription:', error);
+      else console.log('✅ Push subscription saved successfully!');
+    }
+  } catch (error) {
+    console.error('Error setting up push notifications:', error);
+  }
+}
+
+// ============================================================
+// ✅ Merchant Report
+// ============================================================
+window.openMerchantReport = async function(merchantId) {
+  const m = adminData.merchants.find(x => x.id === merchantId);
+  if (!m) { toast('❌ التاجر غير موجود', 'error'); return; }
+
+  const logoHtml = m.logo_url
+    ? `<img src="${escapeHtml(m.logo_url)}" style="width:50px;height:50px;object-fit:cover;border-radius:12px;display:block;margin:0 auto 8px">`
+    : `<div style="font-size:40px;text-align:center">${escapeHtml(m.icon || '🏪')}</div>`;
+
+  $('reportMerchantName').innerHTML = `
+    ${logoHtml}
+    <div style="text-align:center;font-weight:700;color:var(--primary);margin-top:6px">${escapeHtml(m.name)}</div>
+    <div style="text-align:center;font-size:12px;color:#6b7280;margin-top:4px">🔑 ${escapeHtml(m.bank_code || '-')} | 📱 ${escapeHtml(m.phone || '-')}</div>
+  `;
+
+  $('reportMerchantContent').innerHTML = '<p style="text-align:center;padding:20px;color:#6b7280">⏳ جاري التحميل...</p>';
+  const modal = $('merchantReportModal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+
+  try {
+    const r = await getMerchantFullReport(merchantId);
+    $('reportMerchantContent').innerHTML = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px">
+        <div style="background:#dbeafe;padding:12px;border-radius:10px;text-align:center;grid-column:span 2">
+          <div style="font-size:11px;color:#1e40af">💰 إجمالي المبيعات</div>
+          <div style="font-size:24px;font-weight:800;color:#1e40af;margin-top:4px">${r.totalSales.toFixed(2)} ج</div>
+        </div>
+        <div style="background:#f0f9ff;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#0c4a6e">📄 فواتير نشطة</div>
+          <div style="font-size:18px;font-weight:700;color:#0c4a6e;margin-top:4px">${r.invoicesCount}</div>
+        </div>
+        <div style="background:#fef3c7;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#92400e">🔄 مرتجعات</div>
+          <div style="font-size:18px;font-weight:700;color:#92400e;margin-top:4px">${r.returnedCount}</div>
+        </div>
+        <div style="background:#d1fae5;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#065f46">💵 كاش باك ممنوح</div>
+          <div style="font-size:16px;font-weight:700;color:#065f46;margin-top:4px">${r.totalCashbackGiven.toFixed(2)} ج</div>
+        </div>
+        <div style="background:#fee2e2;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#991b1b">💸 كاش باك مصروف</div>
+          <div style="font-size:16px;font-weight:700;color:#991b1b;margin-top:4px">${r.totalCashbackSpent.toFixed(2)} ج</div>
+        </div>
+        <div style="background:#ede9fe;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#5b21b6">💰 متبقي</div>
+          <div style="font-size:16px;font-weight:700;color:#5b21b6;margin-top:4px">${r.totalCashbackRemaining.toFixed(2)} ج</div>
+        </div>
+        <div style="background:#f3f4f6;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#374151">👥 عملاء فريدين</div>
+          <div style="font-size:18px;font-weight:700;color:#374151;margin-top:4px">${r.uniqueCustomers}</div>
+        </div>
+        <div style="background:#f0fdf4;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#166534">💰 متوسط الفاتورة</div>
+          <div style="font-size:16px;font-weight:700;color:#166534;margin-top:4px">${r.avgInvoice.toFixed(2)} ج</div>
+        </div>
+        <div style="background:#fff7ed;padding:12px;border-radius:10px;text-align:center">
+          <div style="font-size:11px;color:#9a3412">🎁 عدد العروض</div>
+          <div style="font-size:18px;font-weight:700;color:#9a3412;margin-top:4px">${r.offersCount}</div>
+        </div>
+      </div>
+    `;
+  } catch (e) {
+    $('reportMerchantContent').innerHTML = `<p style="color:#ef4444;text-align:center;padding:20px">❌ ${e.message}</p>`;
+  }
+};
+
+window.closeMerchantReport = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('merchantReportModal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+};
+
+// ============================================================
+// ✅ Merchant Logo
 // ============================================================
 function renderLogoPreview() {
   if (!currentMerchant) return;
@@ -998,7 +1714,7 @@ async function handleDeleteLogo() {
 }
 
 // ============================================================
-// DASHBOARD
+// ✅ Dashboard
 // ============================================================
 async function renderDashboard() {
   if (!currentMerchant) return;
@@ -1025,18 +1741,45 @@ async function renderDashboard() {
     const offers = await getMerchantOffers(currentMerchant.id);
     const el = $('myOffersList');
     el.innerHTML = offers.length ? offers.map(o => {
-      const imgHtml = o.image_url
-        ? `<img src="${o.image_url}" style="width:60px;height:60px;object-fit:cover;border-radius:8px;flex-shrink:0">` : '';
+      const imgHtml = o.image_url ? `<img src="${escapeHtml(o.image_url)}" style="width:60px;height:60px;object-fit:cover;border-radius:8px;flex-shrink:0">` : '';
       return `<div class="merchant-offer-card" style="background:#f9fafb;padding:10px;border-radius:12px;margin-bottom:8px;border-right:4px solid #ff6b35;display:flex;align-items:center;gap:10px">
         ${imgHtml}
         <div style="flex:1">
-          <span style="font-weight:600">${o.title}</span><br>
-          <span style="color:#ff6b35;font-weight:700">${o.discount}</span>
-          ${o.description ? `<div style="font-size:11px;color:#6b7280;margin-top:2px">${o.description}</div>` : ''}
+          <span style="font-weight:600">${escapeHtml(o.title)}</span><br>
+          <span style="color:#ff6b35;font-weight:700">${escapeHtml(o.discount)}</span>
+          ${o.price ? `<div style="font-size:12px;color:#10b981;font-weight:700;margin-top:2px">💰 ${parseFloat(o.price).toFixed(2)} ج</div>` : ''}
+          ${o.description ? `<div style="font-size:11px;color:#6b7280;margin-top:2px">${escapeHtml(o.description)}</div>` : ''}
         </div>
-        <button class="del-btn" onclick="window.deleteOfferClick('${o.id}')" style="background:#ef4444;color:#fff;border:none;border-radius:30px;padding:2px 10px;cursor:pointer">🗑️</button>
+        <div style="display:flex;gap:4px;flex-shrink:0">
+          <button onclick="window.openEditOffer('${escapeJs(o.id)}')" style="background:#3b82f6;color:#fff;border:none;border-radius:30px;padding:2px 10px;cursor:pointer">✏️</button>
+          <button class="del-btn" onclick="window.deleteOfferClick('${escapeJs(o.id)}')" style="background:#ef4444;color:#fff;border:none;border-radius:30px;padding:2px 10px;cursor:pointer">🗑️</button>
+        </div>
       </div>`;
     }).join('') : '<p style="color:#6b7280">لا توجد عروض</p>';
+  } catch (e) { console.error(e); }
+
+  try {
+    const topOffers = await getMerchantTopOffers(currentMerchant.id);
+    const el = $('myTopOffersList');
+    if (el) {
+      if (!topOffers.length) {
+        el.innerHTML = '<p style="color:#6b7280;font-size:14px">لا توجد بيانات</p>';
+      } else {
+        el.innerHTML = topOffers.slice(0, 5).map((o, i) => `
+          <div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:8px;border-right:4px solid #f59e0b;display:flex;align-items:center;gap:10px">
+            <div style="font-size:20px;font-weight:700;color:#f59e0b;min-width:30px">#${i + 1}</div>
+            <div style="flex:1">
+              <div style="font-weight:600;font-size:14px">${escapeHtml(o.title)}</div>
+              <div style="display:flex;gap:12px;margin-top:4px;font-size:12px;color:#6b7280;flex-wrap:wrap">
+                <span>👁️ ${o.views}</span><span>👆 ${o.clicks}</span>
+                <span>📞 ${o.contacts}</span><span>📍 ${o.maps}</span>
+              </div>
+            </div>
+            <div style="background:#1a2a6c;color:#fff;padding:4px 10px;border-radius:20px;font-size:12px;font-weight:700">${escapeHtml(o.discount)}</div>
+          </div>
+        `).join('');
+      }
+    }
   } catch (e) { console.error(e); }
 
   try {
@@ -1044,7 +1787,7 @@ async function renderDashboard() {
     const el = $('myCustomersList');
     el.innerHTML = customers.length ? customers.map(c => `
       <div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #1a2a6c;font-size:13px">
-        <strong>📱 ${c.phone}</strong>
+        <strong>📱 ${escapeHtml(c.phone)}</strong>
         <div style="color:#6b7280;margin-top:2px">${c.count} فاتورة • ${c.total.toFixed(2)} ج</div>
       </div>`).join('') : '<p style="color:#6b7280">لا يوجد عملاء</p>';
   } catch (e) { console.error(e); }
@@ -1053,18 +1796,16 @@ async function renderDashboard() {
     const invoices = await getMerchantInvoicesList(currentMerchant.id);
     const el = $('dashInvoicesList');
     el.innerHTML = invoices.length ? invoices.slice(0, 30).map(inv => {
-      const statusBadge = inv.status === 'active'
-        ? '<span class="active-badge">✅ نشطة</span>'
-        : `<span class="blocked-badge">${inv.status === 'returned' ? 'مرتجع كامل' : 'مرتجع جزئي'}</span>`;
+      const statusBadge = inv.confirmation_status === 'confirmed' ? '<span class="active-badge">✅ مؤكدة</span>' : inv.confirmation_status === 'rejected' ? '<span class="blocked-badge">❌ مرفوضة</span>' : inv.confirmation_status === 'expired' ? '<span style="background:#f3f4f6;color:#6b7280;padding:3px 10px;border-radius:20px;font-size:11px">⏰ ملغية</span>' : '<span style="background:#fef3c7;color:#92400e;padding:3px 10px;border-radius:20px;font-size:11px">⏳ معلقة</span>';
       return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #1a2a6c;font-size:13px">
         <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
-          <strong>📄 #${inv.number}</strong>
+          <strong>📄 #${escapeHtml(inv.number)}</strong>
           <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span>
         </div>
-        <div style="color:#6b7280;margin-top:2px">📱 ${inv.customer_phone || '-'} • 💵 ${parseFloat(inv.cashback).toFixed(2)} ج ${statusBadge}</div>
-        ${inv.status === 'active' ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
-          <button class="admin-btn primary" onclick="window.editInvClick('${inv.id}')">✏️ تعديل</button>
-          <button class="admin-btn danger" onclick="window.returnInvClick('${inv.id}')">🔄 مرتجع</button>
+        <div style="color:#6b7280;margin-top:2px">📱 ${escapeHtml(inv.customer_phone || '-')} • 💵 ${parseFloat(inv.cashback).toFixed(2)} ج ${statusBadge}</div>
+        ${inv.confirmation_status === 'confirmed' && inv.status === 'active' ? `<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">
+          <button class="admin-btn primary" onclick="window.editInvClick('${escapeJs(inv.id)}')">✏️ تعديل</button>
+          <button class="admin-btn danger" onclick="window.returnInvClick('${escapeJs(inv.id)}')">🔄 مرتجع</button>
         </div>` : ''}
       </div>`;
     }).join('') : '<p style="color:#6b7280">لا توجد فواتير</p>';
@@ -1075,7 +1816,7 @@ async function renderDashboard() {
     const el = $('dashWalletsList');
     el.innerHTML = wallets.length ? wallets.map(w => `
       <div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #10b981">
-        <div style="font-weight:600">📱 ${w.profiles?.phone || '?'} ${w.profiles?.name ? '(' + w.profiles.name + ')' : ''}</div>
+        <div style="font-weight:600">📱 ${escapeHtml(w.profiles?.phone || '?')} ${w.profiles?.name ? '(' + escapeHtml(w.profiles.name) + ')' : ''}</div>
         <div style="font-size:13px;color:#10b981;font-weight:600;margin-top:4px">💰 ${parseFloat(w.balance).toFixed(2)} ج</div>
       </div>`).join('') : '<p style="color:#6b7280">لا يوجد أرصدة</p>';
   } catch (e) { console.error(e); }
@@ -1110,50 +1851,237 @@ async function returnInvClick(invId) {
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
+// ============================================================
+// ✅ Offers Add/Edit
+// ============================================================
 async function handleAddOffer() {
   const title = $('offerTitle').value.trim();
+  const category = $('offerCategory') ? $('offerCategory').value : '';
+  const subCategory = $('offerSubCategory') ? $('offerSubCategory').value : '';
   const type = $('offerType') ? $('offerType').value : 'percent';
   const percent = parseInt($('offerPercent')?.value) || 0;
   const custom = $('offerCustom')?.value.trim() || '';
   const description = $('offerDescription')?.value.trim() || '';
+  const price = parseFloat($('offerPrice')?.value) || null;
   const res = $('offerResult');
 
   if (!title) { res.style.color = 'red'; res.innerText = '❌ اكتب اسم العرض'; return; }
+  if (!category) { res.style.color = 'red'; res.innerText = '❌ اختار التصنيف الرئيسي'; return; }
+  if (!subCategory) { res.style.color = 'red'; res.innerText = '❌ اختار التصنيف الفرعي'; return; }
 
   let discountText = '';
   let discountValue = 0;
 
   if (type === 'percent') {
     if (!percent || percent < 1 || percent > 100) { res.style.color = 'red'; res.innerText = '❌ النسبة لازم بين 1 و 100'; return; }
-    discountText = percent + '% OFF';
-    discountValue = percent;
+    discountText = percent + '% OFF'; discountValue = percent;
   } else if (type === '1+1') { discountText = '1+1'; discountValue = 50; }
   else if (type === '2+1') { discountText = '2+1'; discountValue = 33; }
   else if (type === '3+1') { discountText = '3+1'; discountValue = 25; }
   else if (type === 'custom') {
     if (!custom) { res.style.color = 'red'; res.innerText = '❌ اكتب وصف الخصم'; return; }
-    discountText = custom;
-    discountValue = 0;
+    discountText = custom; discountValue = 0;
   }
 
+  const btn = $('addOfferBtn');
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ جاري النشر...'; }
+
   try {
-    await addOffer({
+    const newOffer = await addOffer({
       merchantId: currentMerchant.id,
       title, discount: discountText, discountValue, description,
-      imageBase64: uploadedOfferImage
+      imageBase64: null,
+      imageUrl: null,
+      price, category, subCategory
     });
+
+    if (uploadedOfferImage && newOffer?.id) {
+      res.style.color = '#6b7280'; res.innerText = '⏳ جاري رفع الصورة...';
+      try {
+        const blob = await (await fetch(uploadedOfferImage)).blob();
+        const file = new File([blob], 'offer.jpg', { type: blob.type || 'image/jpeg' });
+        await uploadAndAttachProductImage(newOffer.id, file);
+      } catch (imgErr) {
+        console.error('Image upload failed:', imgErr);
+      }
+    }
+
     res.style.color = 'green'; res.innerText = '✅ تم نشر العرض';
+    
     $('offerTitle').value = '';
+    if ($('offerPrice')) $('offerPrice').value = '';
     if ($('offerPercent')) $('offerPercent').value = '20';
     if ($('offerCustom')) $('offerCustom').value = '';
     if ($('offerDescription')) $('offerDescription').value = '';
     if ($('offerType')) $('offerType').value = 'percent';
+    if ($('offerCategory')) $('offerCategory').value = '';
+    if ($('offerSubCategory')) $('offerSubCategory').value = '';
+    if ($('offerSubCategoryWrap')) $('offerSubCategoryWrap').style.display = 'none';
+    
     if (window.onOfferTypeChange) window.onOfferTypeChange('percent');
     uploadedOfferImage = null;
     const p = $('offerImagePreview'); if (p) { p.style.display = 'none'; p.src = ''; }
     const f = $('offerFileName'); if (f) f.innerText = 'لم يتم اختيار ملف';
-    setTimeout(() => { res.innerText = ''; renderDashboard(); }, 1000);
-  } catch (e) { res.style.color = 'red'; res.innerText = '❌ ' + e.message; }
+    
+    setTimeout(() => { res.innerText = ''; renderDashboard(); refreshData(); }, 1000);
+  } catch (e) { 
+    res.style.color = 'red'; 
+    res.innerText = '❌ ' + e.message; 
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = '➕ نشر العرض'; }
+  }
+}
+
+window.openEditOffer = async function(offerId) {
+  const offers = await getMerchantOffers(currentMerchant.id);
+  const o = offers.find(x => x.id === offerId);
+  if (!o) return;
+
+  $('editOfferId').value = o.id;
+  $('editOfferTitle').value = o.title || '';
+  $('editOfferPrice').value = o.price || '';
+  $('editOfferDescription').value = o.description || '';
+
+  if ($('editOfferCategory')) {
+    $('editOfferCategory').value = o.category || '';
+    window.onEditOfferCategoryChange(o.category || '');
+    setTimeout(() => { if ($('editOfferSubCategory')) $('editOfferSubCategory').value = o.sub_category || ''; }, 50);
+  }
+
+  let type = 'percent'; let percent = 20; let custom = '';
+
+  if (o.discount) {
+    if (o.discount.includes('% OFF')) { type = 'percent'; percent = parseInt(o.discount) || 20; }
+    else if (o.discount === '1+1') type = '1+1';
+    else if (o.discount === '2+1') type = '2+1';
+    else if (o.discount === '3+1') type = '3+1';
+    else { type = 'custom'; custom = o.discount; }
+  }
+
+  $('editOfferType').value = type;
+  $('editOfferPercent').value = percent;
+  $('editOfferCustom').value = custom;
+  window.onEditOfferTypeChange(type);
+
+  uploadedEditOfferImage = null;
+  const editImgInput = document.getElementById('editOfferImage');
+  if (editImgInput) editImgInput.value = '';
+
+  const currentImageWrap = $('editOfferCurrentImageWrap');
+  const currentImage = $('editOfferCurrentImage');
+  const preview = $('editOfferImagePreview');
+  const fileName = $('editOfferFileName');
+
+  preview.style.display = 'none';
+  fileName.innerText = 'لم يتم اختيار ملف';
+
+  if (o.image_url) {
+    currentImage.src = o.image_url;
+    currentImageWrap.style.display = 'block';
+  } else {
+    currentImageWrap.style.display = 'none';
+  }
+
+  $('editOfferResult').innerText = '';
+  $('editOfferModal').classList.add('active');
+  $('editOfferModal').style.display = 'flex';
+};
+
+window.closeEditOfferModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('editOfferModal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+  uploadedEditOfferImage = null;
+};
+
+window.onEditOfferTypeChange = function(value) {
+  const percentWrap = $('editOfferPercentWrap');
+  const customWrap = $('editOfferCustomWrap');
+  if (!percentWrap || !customWrap) return;
+  if (value === 'percent') { percentWrap.style.display = 'block'; customWrap.style.display = 'none'; }
+  else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
+  else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
+};
+
+window.deleteOfferImage = function() {
+  $('editOfferCurrentImageWrap').style.display = 'none';
+  $('editOfferCurrentImage').src = '';
+  uploadedEditOfferImage = 'DELETE';
+};
+
+async function handleSaveOfferEdit() {
+  const id = $('editOfferId').value;
+  const title = $('editOfferTitle').value.trim();
+  const price = parseFloat($('editOfferPrice').value) || null;
+  const description = $('editOfferDescription').value.trim();
+  const type = $('editOfferType').value;
+  const percent = parseInt($('editOfferPercent').value) || 0;
+  const custom = $('editOfferCustom').value.trim();
+  
+  const category = $('editOfferCategory') ? $('editOfferCategory').value : '';
+  const subCategory = $('editOfferSubCategory') ? $('editOfferSubCategory').value : '';
+
+  const res = $('editOfferResult');
+
+  if (!title) { res.style.color = 'red'; res.innerText = '❌ اكتب اسم العرض'; return; }
+  if (!category) { res.style.color = 'red'; res.innerText = '❌ اختار التصنيف الرئيسي'; return; }
+  if (!subCategory) { res.style.color = 'red'; res.innerText = '❌ اختار التصنيف الفرعي'; return; }
+
+  let discountText = ''; let discountValue = 0;
+
+  if (type === 'percent') {
+    if (!percent || percent < 1 || percent > 100) { res.style.color = 'red'; res.innerText = '❌ النسبة لازم بين 1 و 100'; return; }
+    discountText = percent + '% OFF'; discountValue = percent;
+  } else if (type === '1+1') { discountText = '1+1'; discountValue = 50; }
+  else if (type === '2+1') { discountText = '2+1'; discountValue = 33; }
+  else if (type === '3+1') { discountText = '3+1'; discountValue = 25; }
+  else if (type === 'custom') {
+    if (!custom) { res.style.color = 'red'; res.innerText = '❌ اكتب وصف الخصم'; return; }
+    discountText = custom; discountValue = 0;
+  }
+
+  const btn = document.getElementById('saveOfferEditBtn');
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ جاري الحفظ...'; }
+  res.style.color = '#6b7280'; res.innerText = 'جاري التحديث...';
+
+  try {
+    let keepImage = true;
+    if (uploadedEditOfferImage === 'DELETE') keepImage = false;
+
+    await updateOffer({
+      offerId: id, title, discount: discountText, discountValue,
+      description, imageBase64: null, imageUrl: null,
+      price, keepImage, category, subCategory
+    });
+
+    if (uploadedEditOfferImage && uploadedEditOfferImage !== 'DELETE') {
+      res.style.color = '#6b7280'; res.innerText = '⏳ جاري رفع الصورة...';
+      try {
+        const blob = await (await fetch(uploadedEditOfferImage)).blob();
+        const file = new File([blob], 'offer.jpg', { type: blob.type || 'image/jpeg' });
+        await uploadAndAttachProductImage(id, file);
+      } catch (imgErr) {
+        console.error('Image upload failed:', imgErr);
+      }
+    }
+
+    res.style.color = 'green'; res.innerText = '✅ تم الحفظ بنجاح';
+    
+    setTimeout(() => {
+      window.closeEditOfferModal();
+      if (currentMerchant) renderDashboard();
+      if (window.resetOffersLimit) window.resetOffersLimit();
+      renderOffersGrid(); 
+    }, 500);
+
+  } catch (e) { 
+    res.style.color = 'red'; 
+    res.innerText = '❌ فشل الحفظ: ' + e.message; 
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerText = '💾 حفظ التعديلات'; }
+  }
 }
 
 async function handleSaveRate() {
@@ -1162,9 +2090,13 @@ async function handleSaveRate() {
   try {
     await updateCashbackRate(currentMerchant.id, rate);
     currentMerchant.cashback_rate = rate;
-    res.style.color = 'green'; res.innerText = '✅ تم الحفظ';
+    res.style.color = 'green'; 
+    res.innerText = '✅ تم الحفظ';
     setTimeout(() => res.innerText = '', 2000);
-  } catch (e) { res.style.color = 'red'; res.innerText = '❌ ' + e.message; }
+  } catch (e) { 
+    res.style.color = 'red'; 
+    res.innerText = '❌ ' + e.message; 
+  }
 }
 
 function updateRateDisplay() {
@@ -1188,12 +2120,11 @@ function handleOfferImage(e) {
 }
 
 // ============================================================
-// REPORTS
+// ✅ Reports & Analytics
 // ============================================================
 async function renderReports(period) {
   if (!currentMerchant) return;
-  document.querySelectorAll('.report-period-btn').forEach(b =>
-    b.classList.toggle('active', b.dataset.period === period));
+  document.querySelectorAll('.report-period-btn').forEach(b => b.classList.toggle('active', b.dataset.period === period));
   const r = await getReportData(currentMerchant.id, period);
   $('reportPeriodLabel').innerText = '📅 ' + r.periodLabel;
   $('repInvoices').innerText = r.invoicesCount;
@@ -1214,19 +2145,10 @@ async function renderReports(period) {
 function exportReportPDF() {
   if (typeof html2pdf === 'undefined') { toast('❌ المكتبة مش محملة', 'error'); return; }
   const element = document.getElementById('reportContent');
-  const opt = {
-    margin: 10,
-    filename: `PAMIGO-Report-${Date.now()}.pdf`,
-    image: { type: 'jpeg', quality: 0.98 },
-    html2canvas: { scale: 2 },
-    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-  };
+  const opt = { margin: 10, filename: `PAMIGO-Report-${Date.now()}.pdf`, image: { type: 'jpeg', quality: 0.98 }, html2canvas: { scale: 2 }, jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' } };
   html2pdf().set(opt).from(element).save();
 }
 
-// ============================================================
-// ANALYTICS
-// ============================================================
 async function renderAnalyticsTab() {
   if (!currentMerchant) return;
   try {
@@ -1242,14 +2164,13 @@ async function renderAnalyticsTab() {
     $('anaGrowth').innerText = a.growth;
   } catch (e) { console.error(e); }
 }
+
 // ============================================================
-// ADMIN
+// ✅ ADMIN
 // ============================================================
 async function renderAdminSection(section) {
-  document.querySelectorAll('.admin-subtab').forEach(b =>
-    b.classList.toggle('active', b.dataset.admin === section));
-  document.querySelectorAll('.admin-section').forEach(s =>
-    s.classList.remove('active'));
+  document.querySelectorAll('.admin-subtab').forEach(b => b.classList.toggle('active', b.dataset.admin === section));
+  document.querySelectorAll('.admin-section').forEach(s => s.classList.remove('active'));
   const el = $('admin-' + section);
   if (el) el.classList.add('active');
 
@@ -1280,116 +2201,55 @@ async function renderAdminTraders() {
   const search = ($('adminTraderSearch')?.value || '').trim().toLowerCase();
   let list = adminData.merchants;
 
-  if (search) {
-    list = list.filter(m =>
-      (m.name || '').toLowerCase().includes(search) ||
-      (m.phone || '').includes(search) ||
-      (m.bank_code || '').toLowerCase().includes(search)
-    );
-  }
-
-  if (!list.length) {
-    el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>`;
-    return;
-  }
+  if (search) list = list.filter(m => (m.name || '').toLowerCase().includes(search) || (m.phone || '').includes(search) || (m.bank_code || '').toLowerCase().includes(search));
+  if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد تجار'}</p>`; return; }
 
   el.innerHTML = list.map(m => {
     const rate = m.cashback_rate || 15;
-    const logo = m.logo_url
-      ? `<img src="${m.logo_url}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle">`
-      : (m.icon || '🏪');
+    const logo = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:32px;height:32px;object-fit:cover;border-radius:8px;vertical-align:middle">` : escapeHtml(m.icon || '🏪');
+    const typeBadge = m.merchant_type === 'warehouse' ? '📦' : (m.merchant_type === 'both' ? '🔄' : '🏪');
     return `<div class="admin-item">
       <div class="head">
-        <span class="title">${logo} ${m.name}</span>
+        <span class="title">${logo} ${escapeHtml(m.name)} ${typeBadge}</span>
         ${m.frozen ? '<span class="frozen-badge">❄️ موقوف</span>' : '<span class="active-badge">✅ نشط</span>'}
       </div>
-      <div class="info">🔑 ${m.bank_code} | 📱 ${m.phone || '-'} | 💰 ${rate}%</div>
+      <div class="info">🔑 ${escapeHtml(m.bank_code)} | 📱 ${escapeHtml(m.phone || '-')} | 💰 ${rate}%</div>
       <div class="info">📍 ${m.lat?.toFixed(4) || '-'} , ${m.lng?.toFixed(4) || '-'}</div>
-      <div class="info">📂 ${m.category} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
+      <div class="info">📂 ${escapeHtml(m.category)} | 🎁 ${(m.offers || []).length} عرض${m.delivery_available ? ' | 🛵 توصيل' : ''}</div>
       <div class="actions">
-        <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${m.id}')">✏️ تعديل كامل</button>
-        <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${m.id}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
-        <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${m.id}')">🔒 كلمة المرور</button>
-        <button class="admin-btn danger" onclick="window.delTrader('${m.id}')">🗑️ حذف</button>
+        <button class="admin-btn primary" onclick="window.adminEditMerchantFull('${escapeJs(m.id)}')">✏️ تعديل كامل</button>
+        <button class="admin-btn success" onclick="window.openMerchantReport('${escapeJs(m.id)}')">📊 تقرير</button>
+        <button class="admin-btn ${m.frozen ? 'success' : 'warning'}" onclick="window.toggleFreeze('${escapeJs(m.id)}')">${m.frozen ? '✅ إلغاء' : '❄️ إيقاف'}</button>
+        <button class="admin-btn purple" onclick="window.adminChangePassMerchant('${escapeJs(m.id)}')">🔒 كلمة المرور</button>
+        <button class="admin-btn danger" onclick="window.delTrader('${escapeJs(m.id)}')">🗑️ حذف</button>
       </div>
     </div>`;
   }).join('');
 }
 
-async function adminEditMerchantFull(id) {
+function adminEditMerchantFull(id) {
   const m = adminData.merchants.find(x => x.id === id);
   if (!m) return;
 
-  const newBankCode = prompt(`البنكود الحالي: ${m.bank_code}\nالجديد:`, m.bank_code);
-  if (newBankCode === null) return;
-  const newName = prompt(`اسم التاجر الحالي: ${m.name}\nالجديد:`, m.name);
-  if (newName === null) return;
-  const newPhone = prompt(`الموبايل الحالي: ${m.phone}\nالجديد:`, m.phone || '');
-  if (newPhone === null) return;
+  $('editTraderId').value = m.id;
+  $('editTraderName').value = m.name || '';
+  $('editTraderBankCode').value = m.bank_code || '';
+  $('editTraderPhone').value = m.phone || '';
+  $('editTraderCategory').value = m.category || 'fashion';
+  $('editTraderType').value = m.merchant_type || 'shop';
+  $('editTraderWhatsapp').value = m.whatsapp || '';
+  $('editTraderLat').value = m.lat || '';
+  $('editTraderLng').value = m.lng || '';
+  $('editTraderRate').value = m.cashback_rate || 15;
+  $('editTraderDelivery').checked = m.delivery_available || false;
+  $('editTraderDeliveryPhone').value = m.delivery_phone || '';
 
-  const catsList = `1- ملابس\n2- مطاعم\n3- وجبات\n4- إلكترونيات\n5- قطع غيار\n6- كماليات\n7- صيانة\n8- عيادات\n9- معامل\n10- أشعة\n11- مستشفيات\n12- مستحضرات تجميل`;
-  const currentCatIdx = Object.keys({
-    fashion:'', restaurants:'', bigfood:'', electronics:'', car_parts:'', car_accessories:'',
-    car_repair:'', clinics:'', labs:'', radiology:'', hospitals:'', cosmetics:''
-  }).indexOf(m.category) + 1;
+  renderEditTraderSubs(m.sub_categories || []);
+  $('editTraderDeliveryWrap').style.display = m.delivery_available ? 'block' : 'none';
 
-  const newCategory = prompt(`التصنيف الحالي: ${currentCatIdx > 0 ? currentCatIdx + '-' + m.category : m.category}\n\nاختار رقم التصنيف الجديد:\n${catsList}`, currentCatIdx > 0 ? String(currentCatIdx) : '');
-  if (newCategory === null) return;
-
-  const categoriesMap = {
-    '1': 'fashion', '2': 'restaurants', '3': 'bigfood', '4': 'electronics',
-    '5': 'car_parts', '6': 'car_accessories', '7': 'car_repair', '8': 'clinics',
-    '9': 'labs', '10': 'radiology', '11': 'hospitals', '12': 'cosmetics'
-  };
-  const newCategoryValue = categoriesMap[newCategory.trim()] || m.category;
-
-  const newLat = prompt(`Latitude الحالي: ${m.lat}\n\n💡 اكتب رقم، أو "auto" لموقعك الحالي:`, m.lat);
-  if (newLat === null) return;
-
-  let latValue = parseFloat(newLat);
-  let lngValue = parseFloat(m.lng);
-
-  if (newLat.trim().toLowerCase() === 'auto') {
-    const loc = await getUserLocation();
-    if (loc) {
-      latValue = loc.lat;
-      lngValue = loc.lng;
-      toast('📍 تم استخدام موقعك الحالي', 'success');
-    } else {
-      toast('❌ تعذر تحديد موقعك', 'error');
-      return;
-    }
-  } else {
-    const newLng = prompt(`Longitude الحالي: ${m.lng}\nالجديد:`, m.lng);
-    if (newLng === null) return;
-    lngValue = parseFloat(newLng);
-  }
-
-  const newRate = prompt(`النسبة الحالية: ${m.cashback_rate}%\nالجديدة (1-50):`, m.cashback_rate);
-  if (newRate === null) return;
-
-  const hasDelivery = confirm('التوصيل متاح؟ (OK = أيوة، Cancel = لأ)');
-  let deliveryPhone = null;
-  if (hasDelivery) {
-    deliveryPhone = prompt('رقم التوصيل (اختياري):', m.delivery_phone || '');
-    if (deliveryPhone === null) deliveryPhone = m.delivery_phone || null;
-  }
-
-  try {
-    await adminUpdateMerchant(id, {
-      bankCode: newBankCode.trim() || m.bank_code,
-      name: newName.trim() || m.name,
-      phone: newPhone.trim() || m.phone,
-      category: newCategoryValue,
-      lat: latValue,
-      lng: lngValue,
-      rate: parseInt(newRate),
-      deliveryAvailable: hasDelivery,
-      deliveryPhone: deliveryPhone
-    });
-    toast('✅ تم التعديل', 'success');
-    renderAdminTraders();
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  $('addTraderForm').style.display = 'none';
+  $('editTraderForm').style.display = 'block';
+  $('editTraderForm').scrollIntoView({ behavior: 'smooth' });
 }
 
 async function adminChangePassMerchant(merchantId) {
@@ -1397,10 +2257,8 @@ async function adminChangePassMerchant(merchantId) {
   if (!m || !m.owner_id) { toast('❌ التاجر ده مش مرتبط بحساب', 'error'); return; }
   const newPass = prompt('اكتب كلمة المرور الجديدة (6+ أحرف):');
   if (!newPass || newPass.length < 6) { toast('❌ قصيرة', 'error'); return; }
-  try {
-    await adminChangePassword(m.owner_id, newPass);
-    toast('✅ تم تغيير كلمة المرور', 'success');
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  try { await adminChangePassword(m.owner_id, newPass); toast('✅ تم تغيير كلمة المرور', 'success'); }
+  catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function toggleFreeze(id) {
@@ -1422,33 +2280,23 @@ async function renderAdminCustomers() {
   const search = ($('adminCustomerSearch')?.value || '').trim().toLowerCase();
   let list = adminData.customers;
 
-  if (search) {
-    list = list.filter(c =>
-      (c.name || '').toLowerCase().includes(search) ||
-      (c.phone || '').includes(search) ||
-      (c.email || '').toLowerCase().includes(search)
-    );
-  }
-
-  if (!list.length) {
-    el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`;
-    return;
-  }
+  if (search) list = list.filter(c => (c.name || '').toLowerCase().includes(search) || (c.phone || '').includes(search) || (c.email || '').toLowerCase().includes(search));
+  if (!list.length) { el.innerHTML = `<p style="color:#6b7280;text-align:center;padding:20px">${search ? '🔍 مفيش نتائج مطابقة' : 'لا يوجد عملاء'}</p>`; return; }
 
   el.innerHTML = list.map(c => `
     <div class="admin-item">
       <div class="head">
-        <span class="title">📱 ${c.phone}${c.name ? ' - ' + c.name : ''}</span>
+        <span class="title">📱 ${escapeHtml(c.phone)}${c.name ? ' - ' + escapeHtml(c.name) : ''}</span>
         <span class="active-badge">✅ نشط</span>
       </div>
       <div class="info">🏪 ${c.shops} تاجر | 💰 كسب: ${c.earned.toFixed(2)} | 💵 صرف: ${c.spent.toFixed(2)}</div>
-      <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + c.email : ''}</div>
+      <div class="info">📊 الرصيد: <strong>${c.balance.toFixed(2)} ج</strong>${c.email ? ' | 📧 ' + escapeHtml(c.email) : ''}</div>
       <div class="actions">
-        <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${c.phone}')">✏️ تعديل بيانات</button>
-        <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${c.id}')">🔒 كلمة المرور</button>
-        <button class="admin-btn success" onclick="window.adminAdjustBal('${c.phone}')">💰 رصيد</button>
-        <button class="admin-btn warning" onclick="window.adminResetBal('${c.phone}')">🔄 تصفير</button>
-        <button class="admin-btn danger" onclick="window.adminDelCustomer('${c.phone}')">🗑️ حذف</button>
+        <button class="admin-btn primary" onclick="window.adminEditCustomerFull('${escapeJs(c.phone)}')">✏️ تعديل بيانات</button>
+        <button class="admin-btn purple" onclick="window.adminChangePassCustomer('${escapeJs(c.id)}')">🔒 كلمة المرور</button>
+        <button class="admin-btn success" onclick="window.adminAdjustBal('${escapeJs(c.phone)}')">💰 رصيد</button>
+        <button class="admin-btn warning" onclick="window.adminResetBal('${escapeJs(c.phone)}')">🔄 تصفير</button>
+        <button class="admin-btn danger" onclick="window.adminDelCustomer('${escapeJs(c.phone)}')">🗑️ حذف</button>
       </div>
     </div>`).join('');
 }
@@ -1460,21 +2308,15 @@ async function adminEditCustomerFull(phone) {
   if (newName === null) return;
   const newPhone = prompt(`الموبايل الحالي: ${c.phone}\nالجديد:`, c.phone);
   if (newPhone === null) return;
-
-  try {
-    await adminUpdateCustomer(phone, newName.trim(), newPhone.trim());
-    toast('✅ تم التعديل', 'success');
-    renderAdminCustomers();
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  try { await adminUpdateCustomer(phone, newName.trim(), newPhone.trim()); toast('✅ تم التعديل', 'success'); renderAdminCustomers(); }
+  catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function adminChangePassCustomer(userId) {
   const newPass = prompt('اكتب كلمة المرور الجديدة (6+):');
   if (!newPass || newPass.length < 6) { toast('❌ قصيرة', 'error'); return; }
-  try {
-    await adminChangePassword(userId, newPass);
-    toast('✅ تم', 'success');
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  try { await adminChangePassword(userId, newPass); toast('✅ تم', 'success'); }
+  catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function adminAdjustBal(phone) {
@@ -1488,7 +2330,6 @@ async function adminAdjustBal(phone) {
   if (!amount) return;
   const a = parseFloat(amount);
   if (isNaN(a)) return;
-
   try { await adjustCustomerBalance(phone, m.id, a); toast('✅ تم', 'success'); renderAdminCustomers(); }
   catch (e) { toast('❌ ' + e.message, 'error'); }
 }
@@ -1513,25 +2354,22 @@ async function renderAdminInvoices() {
   if (!adminData.invoices.length) { el.innerHTML = '<p style="color:#6b7280">لا توجد فواتير</p>'; return; }
 
   el.innerHTML = adminData.invoices.map(inv => {
-    const statusBadge = inv.status === 'active'
-      ? '<span class="active-badge">✅ نشطة</span>'
-      : `<span class="blocked-badge">❌ ${inv.status === 'returned' ? 'مرتجع' : 'مرتجع جزئي'}</span>`;
-
+    const statusBadge = inv.status === 'active' ? '<span class="active-badge">✅ نشطة</span>' : `<span class="blocked-badge">❌ ${inv.status === 'returned' ? 'مرتجع' : 'مرتجع جزئي'}</span>`;
     return `<div class="admin-item">
       <div class="head">
-        <span class="title">📄 #${inv.number}</span>
+        <span class="title">📄 #${escapeHtml(inv.number)}</span>
         <span style="color:#ff6b35;font-weight:700">${parseFloat(inv.amount).toFixed(2)} ج</span>
       </div>
-      <div class="info">🏪 ${inv.merchants?.name || ''} | 📱 ${inv.customer_phone || '-'} | 💵 كاش باك ${parseFloat(inv.cashback).toFixed(2)} ج</div>
+      <div class="info">🏪 ${escapeHtml(inv.merchants?.name || '')} | 📱 ${escapeHtml(inv.customer_phone || '-')} | 💵 كاش باك ${parseFloat(inv.cashback).toFixed(2)} ج</div>
       <div class="info">${statusBadge}</div>
       <div class="info" style="font-size:12px">🕒 ${new Date(inv.created_at).toLocaleString('ar-EG')}</div>
       <div class="actions">
         ${inv.status === 'active' ? `
-          <button class="admin-btn primary" onclick="window.adminEditInv('${inv.id}')">✏️ تعديل</button>
-          <button class="admin-btn danger" onclick="window.adminReturnInv('${inv.id}')">🔄 مرتجع</button>
+          <button class="admin-btn primary" onclick="window.adminEditInv('${escapeJs(inv.id)}')">✏️ تعديل</button>
+          <button class="admin-btn danger" onclick="window.adminReturnInv('${escapeJs(inv.id)}')">🔄 مرتجع</button>
         ` : ''}
-        <button class="admin-btn danger" onclick="window.adminDeleteWithCashback('${inv.id}')">🗑️ حذف + كاش باك</button>
-        <button class="admin-btn warning" onclick="window.adminDeleteOnly('${inv.id}')">🗑️ حذف فقط</button>
+        <button class="admin-btn danger" onclick="window.adminDeleteWithCashback('${escapeJs(inv.id)}')">🗑️ حذف + كاش باك</button>
+        <button class="admin-btn warning" onclick="window.adminDeleteOnly('${escapeJs(inv.id)}')">🗑️ حذف فقط</button>
       </div>
     </div>`;
   }).join('');
@@ -1562,20 +2400,14 @@ async function adminReturnInv(id) {
 
 async function adminDeleteWithCashback(id) {
   if (!confirm('⚠️ حذف الفاتورة + الكاش باك من محفظة العميل؟\n\nده هيأثر على رصيد العميل.')) return;
-  try {
-    await deleteInvoice(id, true);
-    toast('✅ تم حذف الفاتورة + الكاش باك', 'success');
-    renderAdminInvoices();
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  try { await deleteInvoice(id, true); toast('✅ تم حذف الفاتورة + الكاش باك', 'success'); renderAdminInvoices(); }
+  catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function adminDeleteOnly(id) {
   if (!confirm('حذف الفاتورة فقط؟\n\nالكاش باك هيفضل في محفظة العميل.')) return;
-  try {
-    await deleteInvoice(id, false);
-    toast('✅ تم حذف الفاتورة فقط', 'success');
-    renderAdminInvoices();
-  } catch (e) { toast('❌ ' + e.message, 'error'); }
+  try { await deleteInvoice(id, false); toast('✅ تم حذف الفاتورة فقط', 'success'); renderAdminInvoices(); }
+  catch (e) { toast('❌ ' + e.message, 'error'); }
 }
 
 async function renderAdminRequests() {
@@ -1588,16 +2420,13 @@ async function renderAdminRequests() {
       const respHtml = responses.map(resp => {
         const m = resp.merchants || {};
         return `<div style="background:#f9fafb;padding:8px;border-radius:8px;margin-top:6px;border-right:3px solid var(--primary);font-size:12px">
-          <strong>🏪 ${m.name || ''}</strong> • 💰 ${parseFloat(resp.price || 0).toFixed(0)} ج
-          <div style="color:#6b7280">${resp.message || ''}</div>
+          <strong>🏪 ${escapeHtml(m.name || '')}</strong> • 💰 ${parseFloat(resp.price || 0).toFixed(0)} ج
+          <div style="color:#6b7280">${escapeHtml(resp.message || '')}</div>
         </div>`;
       }).join('');
       return `<div class="admin-item">
-        <div class="head">
-          <span class="title">📦 ${r.product}</span>
-          ${getStatusBadge(r.status)}
-        </div>
-        <div class="info">${r.details || ''}</div>
+        <div class="head"><span class="title">📦 ${escapeHtml(r.product)}</span>${getStatusBadge(r.status)}</div>
+        <div class="info">${escapeHtml(r.details || '')}</div>
         <div class="info" style="font-size:12px">🕒 ${new Date(r.created_at).toLocaleString('ar-EG')}</div>
         ${respHtml}
       </div>`;
@@ -1611,8 +2440,8 @@ async function renderAdminNotifHistory() {
   if (!notifs.length) { el.innerHTML = '<p style="color:#6b7280">لا توجد إشعارات</p>'; return; }
   el.innerHTML = notifs.map(n => `
     <div class="admin-item">
-      <div class="head"><span class="title">📢 ${n.title}</span></div>
-      <div class="info">${n.message}</div>
+      <div class="head"><span class="title">📢 ${escapeHtml(n.title)}</span></div>
+      <div class="info">${escapeHtml(n.message)}</div>
       <div class="info" style="font-size:12px">🕒 ${new Date(n.created_at).toLocaleString('ar-EG')}</div>
     </div>`).join('');
 }
@@ -1622,17 +2451,14 @@ async function renderOfferEventsTable() {
   if (!container) return;
   container.innerHTML = '<p style="text-align:center;padding:20px;color:#6b7280">جاري التحميل...</p>';
   const events = await getAdminOfferEventsStats();
-  if (!events.length) {
-    container.innerHTML = '<p style="text-align:center;padding:20px;color:#6b7280">مفيش تفاعل لحد دلوقتي</p>';
-    return;
-  }
+  if (!events.length) { container.innerHTML = '<p style="text-align:center;padding:20px;color:#6b7280">مفيش تفاعل لحد دلوقتي</p>'; return; }
   container.innerHTML = events.map(e => `
     <div class="admin-item">
       <div class="head">
-        <span class="title">${e.merchant_icon} ${e.merchant_name}</span>
+        <span class="title">${escapeHtml(e.merchant_icon)} ${escapeHtml(e.merchant_name)}</span>
         <span style="background:#dbeafe;color:#1e40af;font-size:12px;padding:3px 12px;border-radius:20px;font-weight:700">${e.total} تفاعل</span>
       </div>
-      <div class="info">📦 ${e.offer_title} | 💰 ${e.offer_discount}</div>
+      <div class="info">📦 ${escapeHtml(e.offer_title)} | 💰 ${escapeHtml(e.offer_discount)}</div>
       <div class="info" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:8px">
         <span>👁️ مشاهدات: <strong>${e.views}</strong></span>
         <span>👆 ضغطات: <strong>${e.clicks}</strong></span>
@@ -1659,12 +2485,45 @@ async function handleSendNotif() {
 function renderNewTraderSubs() {
   const cat = $('newTraderCategory').value;
   const subs = SUB_CATEGORIES[cat] || [];
-  $('newTraderSubs').innerHTML = subs.map(s =>
-    `<button type="button" class="category-chip" data-sub="${s.id}">${s.name}</button>`
-  ).join('');
-  $('newTraderSubs').querySelectorAll('.category-chip').forEach(btn => {
-    btn.onclick = () => btn.classList.toggle('active');
-  });
+  $('newTraderSubs').innerHTML = subs.map(s => `<button type="button" class="category-chip" data-sub="${escapeHtml(s.id)}">${escapeHtml(s.name)}</button>`).join('');
+  $('newTraderSubs').querySelectorAll('.category-chip').forEach(btn => { btn.onclick = () => btn.classList.toggle('active'); });
+}
+
+function renderEditTraderSubs(selected = []) {
+  const cat = $('editTraderCategory').value;
+  const subs = SUB_CATEGORIES[cat] || [];
+  $('editTraderSubs').innerHTML = subs.map(s => `<button type="button" class="category-chip ${selected.includes(s.id) ? 'active' : ''}" data-sub="${escapeHtml(s.id)}">${escapeHtml(s.name)}</button>`).join('');
+  $('editTraderSubs').querySelectorAll('.category-chip').forEach(btn => { btn.onclick = () => btn.classList.toggle('active'); });
+}
+
+async function handleSaveTraderEdit() {
+  const id = $('editTraderId').value;
+  const res = $('editTraderResult');
+
+  const name = $('editTraderName').value.trim();
+  const bankCode = $('editTraderBankCode').value.trim();
+  const phone = $('editTraderPhone').value.trim();
+  const category = $('editTraderCategory').value;
+  const merchantType = $('editTraderType').value;
+  const whatsapp = $('editTraderWhatsapp').value.trim() || null;
+  const lat = parseFloat($('editTraderLat').value);
+  const lng = parseFloat($('editTraderLng').value);
+  const rate = parseInt($('editTraderRate').value);
+  const deliveryAvailable = $('editTraderDelivery').checked;
+  const deliveryPhone = $('editTraderDeliveryPhone').value.trim() || null;
+
+  if (!name || !bankCode || !phone) { res.style.color = 'red'; res.innerText = '❌ املأ الحقول الأساسية'; return; }
+  if (isNaN(rate) || rate < 1 || rate > 50) { res.style.color = 'red'; res.innerText = '❌ نسبة غير صحيحة'; return; }
+
+  const subs = [];
+  $('editTraderSubs').querySelectorAll('.category-chip.active').forEach(b => subs.push(b.dataset.sub));
+  if (!subs.length) { res.style.color = 'red'; res.innerText = '❌ اختار تصنيف فرعي'; return; }
+
+  try {
+    await adminUpdateMerchant(id, { name, phone, bankCode, category, subCategories: subs, lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, rate, deliveryAvailable, deliveryPhone, merchantType, whatsapp });
+    res.style.color = 'green'; res.innerText = '✅ تم الحفظ';
+    setTimeout(() => { $('editTraderForm').style.display = 'none'; res.innerText = ''; renderAdminTraders(); }, 1500);
+  } catch (e) { res.style.color = 'red'; res.innerText = '❌ ' + e.message; }
 }
 
 async function handleAddTrader() {
@@ -1672,6 +2531,8 @@ async function handleAddTrader() {
   const bankCode = $('newTraderBankCode').value.trim();
   const phone = $('newTraderPhone').value.trim();
   const category = $('newTraderCategory').value;
+  const merchantType = $('newTraderType')?.value || 'shop';
+  const whatsapp = $('newTraderWhatsapp')?.value.trim() || null;
   const lat = parseFloat($('newTraderLat').value);
   const lng = parseFloat($('newTraderLng').value);
   const rate = parseInt($('newTraderRate').value);
@@ -1681,7 +2542,7 @@ async function handleAddTrader() {
   const deliveryPhone = $('newTraderDeliveryPhone')?.value.trim() || null;
 
   if (!name || !bankCode || !phone) { res.style.color = 'red'; res.innerText = '❌ املأ الحقول'; return; }
-  if (isNaN(lat) || isNaN(lng)) { res.style.color = 'red'; res.innerText = '❌ إحداثيات'; return; }
+  if (merchantType !== 'warehouse' && (isNaN(lat) || isNaN(lng))) { res.style.color = 'red'; res.innerText = '❌ إحداثيات'; return; }
   if (isNaN(rate) || rate < 1 || rate > 50) { res.style.color = 'red'; res.innerText = '❌ نسبة غير صحيحة'; return; }
   if (deliveryAvailable && !deliveryPhone) { res.style.color = 'red'; res.innerText = '❌ اكتب رقم التوصيل'; return; }
 
@@ -1690,14 +2551,7 @@ async function handleAddTrader() {
   if (!subs.length) { res.style.color = 'red'; res.innerText = '❌ اختار تصنيف فرعي'; return; }
 
   try {
-    await addTrader({
-      bankCode, name, phone, category,
-      subCategories: subs,
-      icon: CATEGORY_ICONS[category] || '🏪',
-      lat, lng, rate,
-      deliveryAvailable,
-      deliveryPhone
-    });
+    await addTrader({ bankCode, name, phone, category, subCategories: subs, icon: CATEGORY_ICONS[category] || '🏪', lat: isNaN(lat) ? null : lat, lng: isNaN(lng) ? null : lng, rate, deliveryAvailable, deliveryPhone, merchantType, whatsapp });
     res.style.color = 'green'; res.innerText = `✅ تم إضافة ${name}`;
     setTimeout(() => { $('addTraderForm').style.display = 'none'; res.innerText = ''; renderAdminTraders(); }, 1500);
   } catch (e) { res.style.color = 'red'; res.innerText = '❌ ' + e.message; }
@@ -1720,7 +2574,7 @@ async function handleGetLocation() {
 }
 
 // ============================================================
-// ACCOUNT
+// ✅ ACCOUNT
 // ============================================================
 async function initAccountMapUI() {
   if (!currentProfile) return;
@@ -1740,13 +2594,11 @@ async function initAccountMapUI() {
       $('customerWalletsBreakdown').innerHTML = wallets.map(w => {
         const m = w.merchants || {};
         return `<div style="background:#f9fafb;padding:10px 14px;border-radius:10px;margin-bottom:6px;border-right:4px solid #10b981">
-          <div style="font-weight:600">${m.icon || '🏪'} ${m.name || ''}</div>
+          <div style="font-weight:600">${escapeHtml(m.icon || '🏪')} ${escapeHtml(m.name || '')}</div>
           <div style="font-size:14px;color:#10b981;font-weight:700;margin-top:4px">💰 ${parseFloat(w.balance).toFixed(2)} ج</div>
         </div>`;
       }).join('');
-    } else {
-      $('myWalletsCard').style.display = 'none';
-    }
+    } else { $('myWalletsCard').style.display = 'none'; }
   } catch (e) { console.error(e); }
 
   const stored = JSON.parse(localStorage.getItem('pamigo_user_loc') || 'null');
@@ -1760,7 +2612,6 @@ async function initAccountMapUI() {
     $('pickerTitle').innerText = '📍 حدد موقعك';
     if (stored) $('accLocation').innerText = `${stored.lat.toFixed(4)}, ${stored.lng.toFixed(4)}`;
   }
-
   initAccountMap('pickerMap', lat, lng);
 }
 
@@ -1837,7 +2688,51 @@ async function handleSendReset() {
 }
 
 // ============================================================
-// AUTH
+// ✅ NOTIFICATIONS UI (إشعاراتي)
+// ============================================================
+async function renderMyNotifications() {
+  const card = $('myNotificationsCard');
+  const list = $('myNotificationsList');
+  if (!card || !list) return;
+
+  card.style.display = 'block';
+  list.innerHTML = '<p style="color:#6b7280;text-align:center;padding:20px">⏳ جاري التحميل...</p>';
+
+  try {
+    const { data, error } = await supabase
+      .from('notifications')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) throw error;
+    const role = currentProfile?.role;
+    const filtered = (data || []).filter(n =>
+      n.target === 'all' ||
+      (n.target === 'customers' && role === 'customer') ||
+      (n.target === 'merchants' && role === 'merchant')
+    );
+
+    if (!filtered.length) {
+      list.innerHTML = '<p style="color:#6b7280;text-align:center;padding:20px">لا توجد إشعارات</p>';
+      return;
+    }
+
+    list.innerHTML = filtered.map(n => `
+      <div style="background:#f9fafb;padding:12px 14px;border-radius:10px;margin-bottom:8px;border-right:4px solid #3b82f6">
+        <div style="font-weight:700;color:#1a2a6c;font-size:14px">📢 ${escapeHtml(n.title)}</div>
+        <div style="color:#4b5563;font-size:13px;margin-top:4px">${escapeHtml(n.message)}</div>
+        <div style="color:#9ca3af;font-size:11px;margin-top:6px">🕒 ${new Date(n.created_at).toLocaleString('ar-EG')}</div>
+      </div>
+    `).join('');
+  } catch (e) {
+    list.innerHTML = `<p style="color:#ef4444;text-align:center;padding:20px">❌ ${e.message}</p>`;
+  }
+}
+window.renderMyNotifications = renderMyNotifications;
+
+// ============================================================
+// ✅ AUTH
 // ============================================================
 function showMessage(text, type = 'error') {
   const el = $('authMessage');
@@ -1849,6 +2744,8 @@ function showMessage(text, type = 'error') {
 function showAuthScreen() {
   $('authScreen').style.display = 'block';
   $('mainScreen').style.display = 'none';
+  const loader = document.getElementById('appLoadingScreen');
+  if (loader) loader.remove();
 }
 
 async function showMainScreen(profile) {
@@ -1860,36 +2757,83 @@ async function showMainScreen(profile) {
   $('userName').innerText = profile.name || 'مستخدم';
 
   if (profile.role === 'merchant') {
-    currentMerchant = await getMyMerchant();
+    getMyMerchant().then(m => {
+      currentMerchant = m;
+      if (currentMerchant) { $('merchantName').innerText = currentMerchant.name; }
+      setTimeout(() => {
+        notifications.requestNotificationPermission();
+        notifications.setupRealtimeListeners && notifications.setupRealtimeListeners({ profile, merchant: currentMerchant });
+      }, 500);
+    });
     $('merchantBanner').style.display = 'block';
-    $('merchantName').innerText = currentMerchant ? currentMerchant.name : 'غير مرتبط';
   } else {
     currentMerchant = null;
     $('merchantBanner').style.display = 'none';
+    setTimeout(() => {
+      notifications.requestNotificationPermission();
+      notifications.setupRealtimeListeners && notifications.setupRealtimeListeners({ profile, merchant: null });
+    }, 500);
   }
 
   updateTabsVisibility();
-  await refreshData();
+  switchTab('home'); 
+  refreshData(); 
   if (userLat === null) updateLocation();
+
+  notifications.resetLastKnownState();
+  initPushNotifications(); // ✅ تشغيل الـ Push
+
+  if (profile.role === 'merchant') setTimeout(updateOfferReqBadge, 1500);
+
+  setTimeout(() => notifications.checkAdminNotifications(), 2000);
+
+  if (profile.role === 'customer') {
+    setTimeout(async () => {
+      try {
+        myPendingInvoicesCache = await getMyPendingInvoices(profile.phone);
+        updateInvoiceBadge();
+        await notifications.checkCustomerPendingInvoices(profile.phone);
+      } catch (e) { console.error(e); }
+    }, 1500);
+  }
+
+  startNotificationPolling();
 }
 
 async function refreshData() {
-  $('merchantsList').innerHTML = '<div class="no-requests">⏳ جاري التحميل...</div>';
-  allMerchants = await loadMerchants();
-  renderTopDeals();
-  renderHomeSubCategories();
-  renderOffersSubCategories();
-  renderMerchantsList();
-  renderOffersGrid();
+  const el = $('merchantsList');
+  if (el) {
+    el.innerHTML = `
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+      <div class="skeleton-card"></div>
+    `;
+  }
+  try {
+    await new Promise(resolve => setTimeout(resolve, 300)); 
+    allMerchants = await loadMerchants();
+    renderTopDeals();
+    renderHomeSubCategories();
+    renderOffersSubCategories();
+    renderMerchantsList();
+    renderOffersGrid();
+  } catch (e) {
+    console.error('refreshData error:', e);
+    if (el) el.innerHTML = '<div class="no-requests">❌ فشل تحميل البيانات. حاول تحدّث الصفحة.</div>';
+  }
 }
 
 async function handleLogin(e) {
   e.preventDefault();
   const role = $('loginRole').value;
-  const phone = $('loginPhone').value.trim();
+  let phone = $('loginPhone').value.trim();
   const password = $('loginPassword').value;
   const bankCode = $('loginBankCode') ? getRealValue('loginBankCode') : '';
   const adminCode = $('loginAdminCode') ? getRealValue('loginAdminCode') : '';
+
+  // ✅ تنظيف الزائد 20 في تسجيل الدخول
+  phone = phone.replace(/\s+/g, '').replace(/^\+20/, '0').replace(/^\+2/, '0').replace(/^0020/, '0');
 
   if (!phone || !password) return showMessage('❌ املأ البيانات');
   if (role === 'merchant' && !bankCode) return showMessage('❌ لازم بنكود التاجر');
@@ -1903,6 +2847,20 @@ async function handleLogin(e) {
     const email = await findEmailByPhone(phone);
     if (!email) throw new Error('الموبايل مش مسجل');
     await signInWithEmail({ email, password });
+
+    const profile = await getProfile();
+    if (!profile) throw new Error('الحساب مش موجود');
+    if (profile.role !== role) { await signOut(); throw new Error('الدور مش متطابق - حسابك ' + getRoleName(profile.role)); }
+
+    if (role === 'merchant') {
+      const m = await getMyMerchant();
+      if (!m || (m.bank_code || '').toUpperCase() !== bankCode.toUpperCase()) { await signOut(); throw new Error('البنكود مش بتاع حسابك'); }
+    }
+    if (role === 'admin') {
+      const { data: check, error: checkErr } = await supabase.rpc('verify_admin_code', { p_code: (adminCode || '').trim() });
+      if (checkErr || !check.ok) { await signOut(); throw new Error('بنكود الأدمن غير صحيح'); }
+    }
+    await showMainScreen(profile);
   } catch (err) {
     expectedLogin = null;
     showMessage('❌ ' + translateError(err.message));
@@ -1913,12 +2871,15 @@ async function handleLogin(e) {
 async function handleSignup(e) {
   e.preventDefault();
   const name = $('signupName').value.trim();
-  const phone = $('signupPhone').value.trim();
+  let phone = $('signupPhone').value.trim();
   const email = $('signupEmail').value.trim().toLowerCase();
   const password = $('signupPassword').value;
   const role = $('signupRole').value;
   const bankCode = getRealValue('signupBankCode');
   const adminCode = getRealValue('signupAdminCode');
+
+  // ✅ تنظيف الزائد 20 في التسجيل
+  phone = phone.replace(/\s+/g, '').replace(/^\+20/, '0').replace(/^\+2/, '0').replace(/^0020/, '0');
 
   if (!name || !phone || !password || !email) return showMessage('❌ املأ الحقول');
   if (!email.includes('@') || email.length < 5) return showMessage('❌ إيميل غير صحيح');
@@ -1930,26 +2891,27 @@ async function handleSignup(e) {
   btn.disabled = true; btn.innerText = '⏳ جاري التسجيل...';
 
   try {
-    if (role === 'merchant') {
-      await signUpMerchant({ phone, email, password, name, bankCode });
-    } else if (role === 'admin') {
-      await signUpAdmin({ phone, email, password, name, adminCode });
-    } else {
-      await signUpCustomer({ phone, email, password, name });
-    }
+    if (role === 'merchant') await signUpMerchant({ phone, email, password, name, bankCode });
+    else if (role === 'admin') await signUpAdmin({ phone, email, password, name, adminCode });
+    else await signUpCustomer({ phone, email, password, name });
+    
     showMessage('✅ تم إنشاء الحساب', 'success');
     await signInWithEmail({ email, password });
-  } catch (err) {
-    showMessage('❌ ' + translateError(err.message));
-  } finally {
-    btn.disabled = false; btn.innerText = '📝 إنشاء الحساب';
-  }
+  } catch (err) { showMessage('❌ ' + translateError(err.message)); }
+  finally { btn.disabled = false; btn.innerText = '📝 إنشاء الحساب'; }
 }
 
 async function handleLogout() {
   if (!confirm('متأكد؟')) return;
   expectedLogin = null;
-  await signOut();
+  
+  stopNotificationPolling();
+  notifications.cleanupRealtime();
+  notifications.resetLastKnownState();
+  
+  try { await signOut(); } catch (e) { console.error('Logout error:', e); }
+  $('mainScreen').style.display = 'none';
+  showAuthScreen();
 }
 
 function translateError(msg) {
@@ -1967,8 +2929,7 @@ function translateError(msg) {
 }
 
 function showAuthTab(tab) {
-  document.querySelectorAll('.auth-tab').forEach(t =>
-    t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('.auth-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
   $('loginForm').style.display = tab === 'login' ? 'block' : 'none';
   $('signupForm').style.display = tab === 'signup' ? 'block' : 'none';
   $('authMessage').innerText = ''; $('authMessage').className = 'auth-message';
@@ -1987,7 +2948,125 @@ function updateLoginVisibility() {
 }
 
 // ============================================================
-// BIND
+// ✅ Google Login & Complete Profile
+// ============================================================
+window.handleGoogleLogin = async function() {
+  const btn = $('googleLoginBtn');
+  if (btn) { btn.disabled = true; btn.innerText = '⏳ جاري التحويل...'; }
+  try { await signInWithGoogle(); }
+  catch (e) { toast('❌ ' + e.message, 'error'); if (btn) { btn.disabled = false; btn.innerText = '🔵 الدخول بجوجل'; } }
+};
+
+window.handleGoogleCallback = async function() {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (!session) return false;
+  
+  const userEmail = session.user.email;
+  const { data: existingProfile } = await supabase.from('profiles').select('id').eq('email', userEmail).maybeSingle();
+
+  if (existingProfile && existingProfile.id !== session.user.id) {
+    await supabase.auth.signOut();
+    toast('⚠️ الإيميل ده متسجل قبل كده. يرجى تسجيل الدخول بالإيميل والباسورد بتاعك.', 'warning');
+    return false;
+  }
+
+  const profile = await getProfile();
+  if (!profile || !profile.phone) {
+    pendingGoogleUser = session.user;
+    openCompleteProfileModal(session.user);
+    return true;
+  }
+  await showMainScreen(profile);
+  return true;
+};
+
+function openCompleteProfileModal(user) {
+  $('completeProfileEmail').innerText = user.email || '';
+  $('completeProfilePhone').value = '';
+  $('completeProfileName').value = user.user_metadata?.name || '';
+  $('completeProfileRole').value = 'customer';
+  $('completeProfileBankCodeGroup').style.display = 'none';
+  $('completeProfileAdminCodeGroup').style.display = 'none';
+  $('completeProfilePasswordGroup').style.display = 'none';
+  if($('completeProfilePassword')) $('completeProfilePassword').value = '';
+  $('completeProfileResult').innerText = '';
+  const modal = $('completeProfileModal');
+  modal.style.display = 'flex';
+  modal.classList.add('active');
+}
+
+window.closeCompleteProfileModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = $('completeProfileModal');
+  if (!modal) return;
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+  
+  if (e) {
+    supabase.auth.signOut();
+  }
+};
+
+window.onCompleteProfileRoleChange = function(value) {
+  $('completeProfileBankCodeGroup').style.display = value === 'merchant' ? 'block' : 'none';
+  $('completeProfileAdminCodeGroup').style.display = value === 'admin' ? 'block' : 'none';
+};
+
+async function handleCompleteProfile() {
+  const phone = $('completeProfilePhone').value.trim();
+  const name = $('completeProfileName').value.trim();
+  const role = $('completeProfileRole').value;
+  const bankCode = getRealValue('completeProfileBankCode');
+  const adminCode = getRealValue('completeProfileAdminCode');
+  const password = $('completeProfilePassword') ? $('completeProfilePassword').value : ''; // ✅ بنقرا الباسورد
+  const res = $('completeProfileResult');
+
+  if (!phone || !name) { res.style.color = '#ef4444'; res.innerText = '❌ املأ الاسم والموبايل'; return; }
+  if (role === 'merchant' && !bankCode) { res.style.color = '#ef4444'; res.innerText = '❌ لازم البنكود'; return; }
+  if (role === 'admin' && !adminCode) { res.style.color = '#ef4444'; res.innerText = '❌ لازم بنكود الأدمن'; return; }
+
+  const btn = $('completeProfileBtn');
+  const originalText = btn.innerText;
+  btn.disabled = true; btn.innerText = '⏳ جاري التحقق...';
+
+  try {
+    const cleanPhone = phone.replace(/\s+/g, '').replace(/^\+20/, '0').replace(/^\+2/, '0').replace(/^0020/, '0');
+    
+    await completeGoogleProfile({ phone: cleanPhone, name, password, role, bankCode, adminCode });
+    
+    res.style.color = '#10b981'; res.innerText = '✅ تم حفظ البيانات بنجاح';
+    
+    setTimeout(async () => {
+      // ✅ إخفاء الشاشة من غير ما نطرد المستخدم
+      const modal = $('completeProfileModal');
+      if (modal) {
+        modal.classList.remove('active');
+        modal.style.display = 'none';
+      }
+      
+      const profile = await getProfile();
+      if (profile) await showMainScreen(profile);
+    }, 1000);
+
+  } catch (e) {
+    // ✅ لو الرقم متسجل، هنظهر خانة الباسورد
+    if (e.message === 'PASSWORD_REQUIRED') {
+      $('completeProfilePasswordGroup').style.display = 'block';
+      res.style.color = '#ef4444'; 
+      res.innerText = '⚠️ الرقم ده متسجل معانا قبل كده. اكتب باسوردك القديم عشان نربطهم.';
+      btn.disabled = false; 
+      btn.innerText = '🔗 ربط الحساب';
+    } else {
+      res.style.color = '#ef4444'; 
+      res.innerText = '❌ ' + e.message;
+      btn.disabled = false; 
+      btn.innerText = originalText;
+    }
+  }
+}
+
+// ============================================================
+// ✅ BIND EVENTS
 // ============================================================
 function bindEvents() {
   $('loginForm').addEventListener('submit', handleLogin);
@@ -2008,9 +3087,7 @@ function bindEvents() {
     star.addEventListener('click', function () {
       const val = parseInt(this.dataset.value);
       selectedRating = val;
-      document.querySelectorAll('#starContainer .star').forEach(s =>
-        s.classList.toggle('active', parseInt(s.dataset.value) <= val)
-      );
+      document.querySelectorAll('#starContainer .star').forEach(s => s.classList.toggle('active', parseInt(s.dataset.value) <= val));
     });
   });
 
@@ -2035,19 +3112,28 @@ function bindEvents() {
 
   $('showAddTraderBtn').addEventListener('click', () => {
     $('addTraderForm').style.display = 'block';
+    $('editTraderForm').style.display = 'none';
     renderNewTraderSubs();
     const dc = $('newTraderDelivery');
-    if (dc) { dc.checked = false; dc.onchange = () => {
-      $('newTraderDeliveryWrap').style.display = dc.checked ? 'block' : 'none';
-    }; }
+    if (dc) { dc.checked = false; dc.onchange = () => { $('newTraderDeliveryWrap').style.display = dc.checked ? 'block' : 'none'; }; }
     $('newTraderDeliveryWrap').style.display = 'none';
     $('newTraderDeliveryPhone').value = '';
   });
-  $('hideAddTraderBtn').addEventListener('click', () => {
-    $('addTraderForm').style.display = 'none';
-  });
+  $('hideAddTraderBtn').addEventListener('click', () => { $('addTraderForm').style.display = 'none'; });
   $('newTraderCategory').addEventListener('change', renderNewTraderSubs);
   $('addTraderConfirmBtn').addEventListener('click', handleAddTrader);
+
+  const editCat = $('editTraderCategory');
+  if (editCat) editCat.addEventListener('change', () => renderEditTraderSubs());
+
+  const editDel = $('editTraderDelivery');
+  if (editDel) editDel.addEventListener('change', (e) => { $('editTraderDeliveryWrap').style.display = e.target.checked ? 'block' : 'none'; });
+
+  const saveBtn = $('saveTraderBtn');
+  if (saveBtn) saveBtn.addEventListener('click', handleSaveTraderEdit);
+
+  const cancelBtn = $('cancelEditTraderBtn');
+  if (cancelBtn) cancelBtn.addEventListener('click', () => { $('editTraderForm').style.display = 'none'; $('editTraderResult').innerText = ''; });
 
   const getLocBtn = $('newTraderGetLocation');
   if (getLocBtn) getLocBtn.addEventListener('click', handleGetLocation);
@@ -2071,15 +3157,8 @@ function bindEvents() {
   });
   $('sendResetBtn').addEventListener('click', handleSendReset);
 
-  $('openChangePassBtn').addEventListener('click', () => {
-    $('changePassForm').style.display = 'block';
-    $('emailForm').style.display = 'none';
-  });
-  $('openEmailBtn').addEventListener('click', () => {
-    $('emailForm').style.display = 'block';
-    $('changePassForm').style.display = 'none';
-    $('myEmail').value = currentProfile?.email || '';
-  });
+  $('openChangePassBtn').addEventListener('click', () => { $('changePassForm').style.display = 'block'; $('emailForm').style.display = 'none'; });
+  $('openEmailBtn').addEventListener('click', () => { $('emailForm').style.display = 'block'; $('changePassForm').style.display = 'none'; $('myEmail').value = currentProfile?.email || ''; });
 
   $('saveNewPassBtn').addEventListener('click', handleChangePassword);
   $('saveEmailBtn').addEventListener('click', handleSaveEmail);
@@ -2088,20 +3167,21 @@ function bindEvents() {
     tab.addEventListener('click', () => showAuthTab(tab.dataset.tab));
   });
 
-  document.querySelectorAll('.tab-btn').forEach(btn => {
+  document.querySelectorAll('#mainTabs .tab-btn').forEach(btn => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
   $('refreshLocation').addEventListener('click', updateLocation);
 
   $('searchInput').addEventListener('input', (e) => {
-    searchQuery = e.target.value.trim();
-    renderMerchantsList();
+    clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => { searchQuery = e.target.value.trim(); merchantsDisplayCount = 20; renderMerchantsList(); }, 300);
   });
 
   $('homeRadiusSlider').addEventListener('input', (e) => {
     homeRadius = parseFloat(e.target.value);
     $('homeRadiusValue').innerText = homeRadius;
+    merchantsDisplayCount = 20;
     renderMerchantsList();
   });
 
@@ -2110,29 +3190,30 @@ function bindEvents() {
       document.querySelectorAll('#homeSortOptions .category-chip').forEach(c => c.classList.remove('active'));
       chip.classList.add('active');
       homeSort = chip.dataset.sort;
+      merchantsDisplayCount = 20;
+      renderMerchantsList();
+    });
+  });
+
+  document.querySelectorAll('#viewModeOptions .category-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      document.querySelectorAll('#viewModeOptions .category-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      viewMode = chip.dataset.mode;
+      merchantsDisplayCount = 20;
       renderMerchantsList();
     });
   });
 
   document.querySelectorAll('#homeCategories .category-chip').forEach(chip => {
     chip.addEventListener('click', () => {
-      toggleCategoryGeneric({
-        cat: chip.dataset.cat, chip,
-        categories: homeCategories, subs: homeSubCategories,
-        containerId: 'homeCategories',
-        onUpdate: () => { renderHomeSubCategories(); renderMerchantsList(); }
-      });
+      toggleCategoryGeneric({ cat: chip.dataset.cat, chip, categories: homeCategories, subs: homeSubCategories, containerId: 'homeCategories', onUpdate: () => { renderHomeSubCategories(); merchantsDisplayCount = 20; renderMerchantsList(); } });
     });
   });
 
   document.querySelectorAll('#offersCategories .category-chip').forEach(chip => {
     chip.addEventListener('click', () => {
-      toggleCategoryGeneric({
-        cat: chip.dataset.cat, chip,
-        categories: offersCategories, subs: offersSubCategories,
-        containerId: 'offersCategories',
-        onUpdate: () => { renderOffersSubCategories(); renderOffersGrid(); }
-      });
+      toggleCategoryGeneric({ cat: chip.dataset.cat, chip, categories: offersCategories, subs: offersSubCategories, containerId: 'offersCategories', onUpdate: () => { renderOffersSubCategories(); if (window.resetOffersLimit) window.resetOffersLimit(); renderOffersGrid(); } });
     });
   });
 
@@ -2144,62 +3225,54 @@ function bindEvents() {
       renderMyRequests();
     });
   });
-}
 
-// ============================================================
-// AUTH STATE
-// ============================================================
-onAuthChange(async (event, session) => {
-  if (session?.user) {
-    const profile = await getProfile();
-    if (!profile) {
-      await signOut();
-      setTimeout(() => showMessage('❌ الحساب ده اتحذف'), 300);
-      return;
-    }
-
-    if (expectedLogin) {
-      const exp = expectedLogin;
-      expectedLogin = null;
-
-      if (profile.role !== exp.role) {
-        await signOut();
-        setTimeout(() => showMessage(`❌ الدور مش متطابق - حسابك ${getRoleName(profile.role)}`), 300);
-        return;
-      }
-
-      if (exp.role === 'admin' && exp.adminCode !== 'PETAD-12321') {
-        await signOut();
-        setTimeout(() => showMessage('❌ بنكود الأدمن غير صحيح'), 300);
-        return;
-      }
-
-      if (exp.role === 'merchant') {
-        const m = await getMyMerchant();
-        if (!m || (m.bank_code || '').toUpperCase() !== exp.bankCode.toUpperCase()) {
-          await signOut();
-          setTimeout(() => showMessage('❌ البنكود مش بتاع حسابك'), 300);
-          return;
-        }
-      }
-    }
-
-    await showMainScreen(profile);
-  } else {
-    showAuthScreen();
+  const editOfferImg = document.getElementById('editOfferImage');
+  if (editOfferImg) {
+    editOfferImg.addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        uploadedEditOfferImage = ev.target.result;
+        const f = document.getElementById('editOfferFileName'); if (f) f.innerText = '📎 ' + file.name;
+        const p = document.getElementById('editOfferImagePreview'); if (p) { p.src = ev.target.result; p.style.display = 'block'; }
+        const curWrap = document.getElementById('editOfferCurrentImageWrap'); if (curWrap) curWrap.style.display = 'none';
+      };
+      reader.readAsDataURL(file);
+    });
   }
-});
+
+  const saveOfferBtn = document.getElementById('saveOfferEditBtn');
+  if (saveOfferBtn) saveOfferBtn.addEventListener('click', handleSaveOfferEdit);
+
+  const sendOfferReqBtn = $('sendOfferRequestBtn');
+  if (sendOfferReqBtn) sendOfferReqBtn.addEventListener('click', handleSendOfferRequest);
+
+  const googleBtn = $('googleLoginBtn');
+  if (googleBtn) googleBtn.addEventListener('click', handleGoogleLogin);
+
+  const completeBtn = $('completeProfileBtn');
+  if (completeBtn) completeBtn.addEventListener('click', handleCompleteProfile);
+}
 
 // ============================================================
-// INIT
+// ✅ INIT & WINDOW EXPORTS
 // ============================================================
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', runInit);
-} else {
-  runInit();
-}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runInit);
+else runInit();
 
 async function runInit() {
+  if (!document.getElementById('appLoadingScreen')) {
+    const loader = document.createElement('div');
+    loader.id = 'appLoadingScreen';
+    loader.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;background:#fff;z-index:9999;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:15px;';
+    loader.innerHTML = '<div style="width:40px;height:40px;border:4px solid #f3f3f3;border-top:4px solid #1a2a6c;border-radius:50%;animation:spin 1s linear infinite"></div><p style="color:#6b7280;font-weight:bold;font-family:Cairo,sans-serif">جاري التحميل...</p><style>@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>';
+    document.body.appendChild(loader);
+  }
+
+  document.getElementById('authScreen').style.display = 'none';
+  document.getElementById('mainScreen').style.display = 'none';
+
   bindEvents();
   showAuthTab('login');
   updateBankCodeVisibility();
@@ -2209,10 +3282,7 @@ async function runInit() {
   window.__setLang = setLang;
   window.addEventListener('langChanged', () => {
     if (currentProfile) {
-      document.getElementById('userRole').innerText =
-        currentLang === 'ar'
-          ? ({ customer: '👤 عميل', merchant: '🏪 تاجر', admin: '👑 أدمن' })[currentProfile.role]
-          : ({ customer: '👤 Customer', merchant: '🏪 Merchant', admin: '👑 Admin' })[currentProfile.role];
+      document.getElementById('userRole').innerText = currentLang === 'ar' ? ({ customer: '👤 عميل', merchant: '🏪 تاجر', admin: '👑 أدمن' })[currentProfile.role] : ({ customer: '👤 Customer', merchant: '🏪 Merchant', admin: '👑 Admin' })[currentProfile.role];
     }
     applyI18nToHTML();
   });
@@ -2223,22 +3293,39 @@ async function runInit() {
   applyPeekEffect('loginAdminCode');
   applyPeekEffect('invBankCode');
 
-  const { data: { session } } = await supabase.auth.getSession();
-  if (session?.user) {
-    const profile = await getProfile();
-    if (profile) await showMainScreen(profile);
-  } else {
-    showAuthScreen();
-  }
+  supabase.auth.onAuthStateChange(async (event, session) => {
+    console.log('Auth event:', event);
+    if (event !== 'SIGNED_IN' && event !== 'SIGNED_OUT') return;
+    if (event === 'SIGNED_IN' && session) {
+      const isGoogle = session.user.app_metadata?.provider === 'google';
+      if (isGoogle) {
+        const done = await handleGoogleCallback();
+        if (!done) { const profile = await getProfile(); if (profile) await showMainScreen(profile); }
+      } else {
+        const profile = await getProfile(); if (profile) await showMainScreen(profile);
+      }
+    } else if (event === 'SIGNED_OUT') { showAuthScreen(); }
+  });
+
+  try {
+    const { data: { session: initialSession } } = await supabase.auth.getSession();
+    if (initialSession?.user) {
+      const isGoogle = initialSession.user.app_metadata?.provider === 'google';
+      if (isGoogle) {
+        const done = await handleGoogleCallback();
+        if (!done) { const profile = await getProfile(); if (profile) await showMainScreen(profile); }
+      } else {
+        const profile = await getProfile(); if (profile) await showMainScreen(profile);
+      }
+    } else { showAuthScreen(); }
+  } catch (e) { console.log('getSession error:', e); showAuthScreen(); }
+  finally { const loader = document.getElementById('appLoadingScreen'); if (loader) loader.remove(); }
 }
 
-// ============================================================
-// كشف كل الدوال للـ HTML
-// ============================================================
+// Window Exports
 window.switchTab = switchTab;
 window.openMerchant = openMerchant;
 window.closeMerchantModal = closeMerchantModal;
-window.closeModal = closeModal;
 window.renderOffersGrid = renderOffersGrid;
 window.renderMerchantsList = renderMerchantsList;
 window.renderRequestsTab = renderRequestsTab;
@@ -2271,6 +3358,22 @@ window.adminReturnInv = adminReturnInv;
 window.adminDeleteWithCashback = adminDeleteWithCashback;
 window.adminDeleteOnly = adminDeleteOnly;
 window.renderOfferEventsTable = renderOfferEventsTable;
+window.updateOfferReqBadge = updateOfferReqBadge;
+
+window.togglePass = function(inputId, btn) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const isHidden = input.type === 'password';
+  input.type = isHidden ? 'text' : 'password';
+  btn.innerText = isHidden ? '🙈' : '👁️';
+};
+
+window.closeForgotModal = function(e) {
+  if (e && e.target && !e.target.classList.contains('modal-overlay')) return;
+  const modal = document.getElementById('forgotModal');
+  modal.classList.remove('active');
+  modal.style.display = 'none';
+};
 
 window.contactMerchant = function(phone, merchantId) {
   trackOfferEvent({ offerId: null, merchantId, eventType: 'contact' });
@@ -2287,18 +3390,26 @@ window.openMerchantMap = function(lat, lng, merchantId) {
   window.open('https://www.google.com/maps?q=' + lat + ',' + lng, '_blank');
 };
 
+window.openImageLightbox = function(imageUrl) {
+  const old = document.getElementById('pamigoLightbox');
+  if (old) old.remove();
+  const lightbox = document.createElement('div');
+  lightbox.id = 'pamigoLightbox';
+  lightbox.style.cssText = `position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.92); z-index: 999999; display: flex; align-items: center; justify-content: center; cursor: zoom-out; padding: 20px; box-sizing: border-box;`;
+  lightbox.innerHTML = `<img src="${escapeHtml(imageUrl)}" style="max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 0 30px rgba(0,0,0,0.5)"><button onclick="document.getElementById('pamigoLightbox').remove()" style="position:absolute;top:20px;left:20px;background:#fff;color:#000;border:none;width:44px;height:44px;border-radius:50%;font-size:22px;cursor:pointer;font-weight:bold;line-height:1">✕</button>`;
+  lightbox.onclick = function(e) { if (e.target === lightbox) lightbox.remove(); };
+  document.body.appendChild(lightbox);
+};
+
+window.trackOfferView = function(offerId, merchantId) {
+  trackOfferEvent({ offerId, merchantId, eventType: 'view' });
+};
+
 window.onOfferTypeChange = function(value) {
   const percentWrap = document.getElementById('offerPercentWrap');
   const customWrap = document.getElementById('offerCustomWrap');
   if (!percentWrap || !customWrap) return;
-  if (value === 'percent') {
-    percentWrap.style.display = 'block';
-    customWrap.style.display = 'none';
-  } else if (value === 'custom') {
-    percentWrap.style.display = 'none';
-    customWrap.style.display = 'block';
-  } else {
-    percentWrap.style.display = 'none';
-    customWrap.style.display = 'none';
-  }
+  if (value === 'percent') { percentWrap.style.display = 'block'; customWrap.style.display = 'none'; }
+  else if (value === 'custom') { percentWrap.style.display = 'none'; customWrap.style.display = 'block'; }
+  else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
