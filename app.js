@@ -3641,17 +3641,30 @@ header, .header, .top-bar, .app-header {
         box-shadow: 0 4px 10px rgba(16, 185, 129, 0.28) !important;
       }
 
-      .noon-card {
+.noon-card {
         background: #ffffff !important;
         border-radius: 18px !important;
         border: 1px solid #e2e8f0 !important;
         box-shadow: 0 8px 20px rgba(15, 23, 42, 0.06) !important;
         overflow: hidden !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
+        height: 100% !important;
+        transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+      }
+      .noon-card:active {
+        transform: scale(0.985);
+      }
+      .noon-card img {
+        object-fit: cover !important;
+        border-bottom: 1px solid #f1f5f9 !important;
       }
       .noon-discount-circle {
         background: linear-gradient(135deg, #ef4444, #dc2626) !important;
         color: #fff !important;
         font-weight: 900 !important;
+        font-size: 11px !important;
         box-shadow: 0 4px 12px rgba(239, 68, 68, 0.35) !important;
       }
       .noon-cashback {
@@ -3660,8 +3673,10 @@ header, .header, .top-bar, .app-header {
         border: 1px solid #a7f3d0 !important;
         border-radius: 10px !important;
         font-weight: 800 !important;
+        text-align: center !important;
+        padding: 5px 8px !important;
+        font-size: 11.5px !important;
       }
-
 /* ضغط وتنظيم الفلاتر ونطاق البحث والتصنيفات */
       .category-chip {
         border-radius: 999px !important;
