@@ -337,7 +337,7 @@ if (!matchingOffers.length && !matchingMerchants.length) {
   const displayList = list.slice(0, merchantsDisplayCount);
   const hasMore = list.length > merchantsDisplayCount;
 
-  el.innerHTML = displayList.map(m => {
+el.innerHTML = displayList.map(m => {
     const rate = m.cashback_rate || 15;
     const tier = getTier(rate);
     const maxDisc = getMaxDiscount(m);
@@ -349,22 +349,26 @@ if (!matchingOffers.length && !matchingMerchants.length) {
       const l = SUB_CATEGORIES[m.category] || [];
       subNames = m.sub_categories.map(id => (l.find(x => x.id === id) || {}).name || id).join(', ');
     }
-
     return `
-      <div class="store-item" onclick="window.openMerchant('${escapeJs(m.bank_code)}')">
-        <div class="icon" style="overflow:hidden">${logoImgHtml(m)}</div>
-        <div class="info">
-          <h4>${escapeHtml(m.name)} <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span></h4>
+      <div class="store-item pamigo-store-card" onclick="window.openMerchant('${escapeJs(m.bank_code)}')">
+        <div class="icon pamigo-store-icon" style="overflow:hidden">${logoImgHtml(m)}</div>
+        <div class="info" style="min-width:0;flex:1;">
+          <h4 style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+            <span>${escapeHtml(m.name)}</span>
+            <span class="tier-chip ${tier.cls}">${tier.icon} ${tier.name}</span>
+          </h4>
           <div class="desc">${dist ? dist + ' • ' : ''}${(m.offers || []).length} عرض • كاش باك ${rate}%${maxDisc ? ' • خصم لحد ' + maxDisc + '%' : ''}</div>
-          ${subNames ? `<div style="font-size:11px;color:#8b5cf6;margin-top:2px">${escapeHtml(subNames)}</div>` : ''}
-          ${m.delivery_available ? '<div style="font-size:11px;color:#10b981;margin-top:2px">🛵 التوصيل متاح</div>' : ''}
-          <div style="font-size:12px;color:#f59e0b;margin-top:2px">${rating ? '⭐'.repeat(Math.floor(rating)) + ' ' + rating : '⭐ لا تقييمات'}</div>
+          ${subNames ? `<div class="pamigo-subcats">${escapeHtml(subNames)}</div>` : ''}
+          <div class="pamigo-store-meta">
+            ${m.delivery_available ? '<span class="pamigo-delivery-tag">🛵 توصيل متاح</span>' : ''}
+            <span class="pamigo-rating-tag">${rating ? '⭐ ' + rating : '☆ جديد'}</span>
+          </div>
         </div>
-        <div class="badge">${rate}%</div>
+        <div class="badge pamigo-rate-badge">${rate}%</div>
       </div>
     `;
   }).join('');
-
+  
   if (hasMore) {
     el.innerHTML += `<div style="text-align:center;margin:15px 0"><button onclick="window.loadMoreMerchants()" style="background:#fff;color:#1a2a6c;border:2px solid #1a2a6c;padding:10px 30px;border-radius:30px;font-weight:700;cursor:pointer">شوف المزيد من المتاجر 👇</button></div>`;
   }
@@ -3492,6 +3496,81 @@ async function runInit() {
     document.body.appendChild(loader);
   }
 
+if (!document.getElementById('pamigoPolishStyle')) {
+    const polishStyle = document.createElement('style');
+    polishStyle.id = 'pamigoPolishStyle';
+    polishStyle.textContent = `
+      #mainTabs {
+        display: flex;
+        gap: 6px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 6px 8px;
+        -webkit-overflow-scrolling: touch;
+      }
+      #mainTabs::-webkit-scrollbar { display: none; }
+      #mainTabs .tab-btn {
+        flex-shrink: 0;
+        border-radius: 999px;
+        font-weight: 700;
+        transition: all 0.18s ease;
+      }
+      .pamigo-store-card {
+        border-radius: 16px !important;
+        padding: 12px 14px !important;
+        box-shadow: 0 3px 12px rgba(15, 23, 42, 0.05) !important;
+        border: 1px solid rgba(15, 23, 42, 0.06);
+        transition: transform 0.16s ease, box-shadow 0.16s ease !important;
+      }
+      .pamigo-store-card:active {
+        transform: scale(0.99);
+      }
+      .pamigo-store-icon {
+        width: 52px !important;
+        height: 52px !important;
+        border-radius: 14px !important;
+        flex-shrink: 0;
+      }
+      .pamigo-subcats {
+        font-size: 11px;
+        color: #7c3aed;
+        margin-top: 3px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .pamigo-store-meta {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 5px;
+        font-size: 11px;
+      }
+      .pamigo-delivery-tag {
+        background: #ecfdf5;
+        color: #047857;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-weight: 700;
+      }
+      .pamigo-rating-tag {
+        color: #d97706;
+        font-weight: 700;
+      }
+      .pamigo-rate-badge {
+        border-radius: 12px !important;
+        min-width: 52px;
+        text-align: center;
+        font-weight: 800 !important;
+        flex-shrink: 0;
+      }
+      .modal-overlay .modal-box {
+        border-radius: 20px !important;
+        box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22) !important;
+      }
+    `;
+    document.head.appendChild(polishStyle);
+  }
   document.getElementById('authScreen').style.display = 'none';
   document.getElementById('mainScreen').style.display = 'none';
 
