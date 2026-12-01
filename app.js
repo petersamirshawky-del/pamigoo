@@ -3712,16 +3712,40 @@ div:has(> .category-chip) {
         height: 6px !important;
       }
 
-      input[type="text"], input[type="number"], input[type="tel"], input[type="email"], input[type="password"], select, textarea {
+/* حقول الإدخال والبحث وأزرار الترتيب */
+      input[type="text"], input[type="search"], input[type="number"], select, textarea {
         border-radius: 14px !important;
-        border: 1.5px solid #cbd5e1 !important;
+        border: 1px solid #cbd5e1 !important;
         background: #ffffff !important;
+        padding: 10px 13px !important;
+        font-size: 14px !important;
+        color: #0f172a !important;
         transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
+      }
+      input[type="search"], input[placeholder*="ابحث"], input[placeholder*="بحث"] {
+        background: #f8fafc !important;
+        border-radius: 999px !important;
+        padding-right: 16px !important;
+        padding-left: 16px !important;
+        box-shadow: inset 0 1px 3px rgba(15, 23, 42, 0.05) !important;
       }
       input:focus, select:focus, textarea:focus {
         outline: none !important;
         border-color: #2563eb !important;
+        background: #ffffff !important;
         box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15) !important;
+      }
+      [id*="sort"], [class*="sort-bar"], [class*="sort-options"] {
+        display: flex !important;
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+        align-items: center !important;
+      }
+      [id*="sort"] button, [class*="sort-bar"] button, [class*="sort-options"] button {
+        white-space: nowrap !important;
+        font-size: 12px !important;
+        padding: 6px 11px !important;
+        border-radius: 999px !important;
       }
 
       .modal-overlay {
