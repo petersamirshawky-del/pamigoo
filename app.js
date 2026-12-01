@@ -253,11 +253,15 @@ function renderMerchantsList() {
 
     const matchingMerchants = allMerchants.filter(m => m.name && m.name.toLowerCase().includes(q));
 
-    if (!matchingOffers.length && !matchingMerchants.length) {
-      el.innerHTML = `<div class="no-requests">😅 لا توجد نتائج للبحث "${escapeHtml(searchQuery)}"</div>`;
+if (!matchingOffers.length && !matchingMerchants.length) {
+      el.innerHTML = `
+        <div class="no-requests" style="padding:28px 16px;text-align:center;">
+          <div style="font-size:32px;margin-bottom:8px;">🔍</div>
+          <div style="margin-bottom:12px;">لا توجد نتائج للبحث "<strong>${escapeHtml(searchQuery)}</strong>"</div>
+          <button type="button" onclick="window.clearHomeSearch()" style="background:#1a2a6c;color:#fff;border:none;padding:8px 18px;border-radius:20px;font-weight:700;cursor:pointer;">مسح البحث</button>
+        </div>`;
       return;
     }
-
     let html = '';
     if (matchingOffers.length) {
       html += `<div class="section-title"><h3>🎁 عروض مطابقة (${matchingOffers.length})</h3></div>`;
@@ -415,26 +419,31 @@ function renderOffersGrid() {
   const displayList = list.slice(0, offersDisplayCount);
   const hasMore = list.length > offersDisplayCount;
 
-  el.innerHTML = displayList.map(o => {
+ el.innerHTML = displayList.map(o => {
     const m = o.merchants || {};
     const rate = m.cashback_rate || 15;
     const tier = getTier(rate);
     const imgSrc = o.image_url ? o.image_url : 'https://ui-avatars.com/api/?name=' + encodeURIComponent(o.title || 'عرض') + '&background=f3f4f6&color=6b7280&size=200';
-    const logoHtml = m.logo_url ? `<img src="${escapeHtml(m.logo_url)}" style="width:16px;height:16px;border-radius:4px;object-fit:cover">` : `<span style="font-size:14px">${escapeHtml(m.icon || '🏪')}</span>`;
+    const logoHtml = m.logo_url
+      ? `<img src="${escapeHtml(m.logo_url)}" style="width:18px;height:18px;border-radius:50%;object-fit:cover;flex-shrink:0">`
+      : `<span style="font-size:14px;flex-shrink:0">${escapeHtml(m.icon || '🏪')}</span>`;
+    const priceHtml = o.price
+      ? `<div style="font-size:15px;font-weight:800;color:#059669;margin-bottom:6px;display:flex;align-items:center;gap:4px"><span>💰</span><span>${parseFloat(o.price).toFixed(2)} ج</span></div>`
+      : `<div style="font-size:12px;color:#6b7280;margin-bottom:6px">🏷️ عرض خاص</div>`;
 
     return `
-      <div class="noon-card" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')">
-        <div class="noon-discount-circle"><span>${escapeHtml(o.discount)}</span></div>
-        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(o.title)}" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
-        <div class="noon-body">
-          <h4 class="noon-title">${escapeHtml(o.title)}</h4>
-          ${o.price ? `<div style="font-size:16px;font-weight:800;color:#10b981;margin-bottom:6px">💰 ${parseFloat(o.price).toFixed(2)} ج</div>` : ''}
-          <div class="noon-merchant">
+      <div class="noon-card" onclick="window.openOfferFull('${escapeJs(o.id)}','${escapeJs(o.merchant_id || m.id)}')" style="border-radius:16px;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,0.06);transition:transform 0.18s ease,box-shadow 0.18s ease;">
+        <div class="noon-discount-circle" style="box-shadow:0 3px 10px rgba(0,0,0,0.18);"><span>${escapeHtml(o.discount)}</span></div>
+        <img src="${escapeHtml(imgSrc)}" alt="${escapeHtml(o.title)}" style="width:100%;height:145px;object-fit:cover;display:block" onerror="this.src='https://ui-avatars.com/api/?name=Offer&background=f3f4f6&color=6b7280'">
+        <div class="noon-body" style="padding:10px 12px;">
+          <h4 class="noon-title" style="font-size:13px;line-height:1.45;height:38px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;margin-bottom:6px;">${escapeHtml(o.title)}</h4>
+          ${priceHtml}
+          <div class="noon-merchant" style="display:flex;align-items:center;gap:6px;font-size:12px;color:#4b5563;margin-bottom:6px;">
             ${logoHtml}
-            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(m.name || 'متجر')}</span>
-            <span style="margin-right:auto;font-size:12px">${tier.icon}</span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1">${escapeHtml(m.name || 'متجر')}</span>
+            <span style="font-size:12px;flex-shrink:0" title="${escapeHtml(tier.name)}">${tier.icon}</span>
           </div>
-          <div class="noon-cashback">كاش باك ${rate}%</div>
+          <div class="noon-cashback" style="font-size:11px;font-weight:700;text-align:center;padding:5px 8px;border-radius:10px;">كاش باك ${rate}%</div>
         </div>
       </div>
     `;
@@ -3627,3 +3636,10 @@ window.onOfferTypeChange = function(value) {
   else { percentWrap.style.display = 'none'; customWrap.style.display = 'none'; }
 };
 
+window.clearHomeSearch = function() {
+  searchQuery = '';
+  const inp = $('searchInput');
+  if (inp) inp.value = '';
+  merchantsDisplayCount = 20;
+  renderMerchantsList();
+};
