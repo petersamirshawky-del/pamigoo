@@ -3516,14 +3516,32 @@ if (!document.getElementById('pamigoPolishStyle')) {
         color: var(--pm-text) !important;
       }
 
-      header, .header, .top-bar, .app-header {
+header, .header, .top-bar, .app-header {
         background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 65%, #2563eb 100%) !important;
         color: #fff !important;
         border-bottom-left-radius: 22px !important;
         border-bottom-right-radius: 22px !important;
         box-shadow: 0 10px 25px rgba(15, 23, 42, 0.18) !important;
+        display: flex !important;
+        flex-wrap: wrap !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        padding: 14px 16px !important;
       }
-
+      header *, .header *, .top-bar *, .app-header * {
+        color: #ffffff !important;
+      }
+      header button, .header button, .top-bar button, .app-header button,
+      [onclick*="Location"], [onclick*="location"], [id*="location"] button {
+        background: rgba(255, 255, 255, 0.16) !important;
+        color: #ffffff !important;
+        border: 1px solid rgba(255, 255, 255, 0.3) !important;
+        border-radius: 999px !important;
+        padding: 6px 12px !important;
+        font-weight: 700 !important;
+        backdrop-filter: blur(6px);
+      }
       #mainTabs {
         display: flex !important;
         gap: 8px !important;
