@@ -381,6 +381,32 @@ window.loadMoreMerchants = function() {
 // ============================================================
 // ✅ Render: Top Deals & Offers Grid
 // ============================================================
+const PAMIGO_CATEGORY_PHOTOS = {
+  fashion: 'https://images.unsplash.com/photo-1445205170230-053b83016050?auto=format&fit=crop&w=600&q=75',
+  restaurants: 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=600&q=75',
+  bigfood: 'https://images.unsplash.com/photo-1542838132-92c53300491e?auto=format&fit=crop&w=600&q=75',
+  sweets_bakery: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=600&q=75',
+  electronics: 'https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?auto=format&fit=crop&w=600&q=75',
+  car_parts: 'https://images.unsplash.com/photo-1486262715619-67b85e0b08d3?auto=format&fit=crop&w=600&q=75',
+  car_accessories: 'https://images.unsplash.com/photo-1492144534655-ae79c964c9d7?auto=format&fit=crop&w=600&q=75',
+  car_repair: 'https://images.unsplash.com/photo-1619642751034-765dfdf7c58e?auto=format&fit=crop&w=600&q=75',
+  clinics: 'https://images.unsplash.com/photo-1579684385127-1ef15d508118?auto=format&fit=crop&w=600&q=75',
+  labs: 'https://images.unsplash.com/photo-1576086213369-97a306d36557?auto=format&fit=crop&w=600&q=75',
+  radiology: 'https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=600&q=75',
+  hospitals: 'https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?auto=format&fit=crop&w=600&q=75',
+  pharmacies: 'https://images.unsplash.com/photo-1587854692152-cbe660dbde88?auto=format&fit=crop&w=600&q=75',
+  cosmetics: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=600&q=75',
+  stationery: 'https://images.unsplash.com/photo-1456735190827-d1262f71b8a3?auto=format&fit=crop&w=600&q=75',
+  toys: 'https://images.unsplash.com/photo-1558060370-d644479cb6f7?auto=format&fit=crop&w=600&q=75',
+  home_supplies: 'https://images.unsplash.com/photo-1556909114-f6e7ad7d3136?auto=format&fit=crop&w=600&q=75'
+};
+
+function getOfferPhoto(offer) {
+  if (offer && offer.image_url) return offer.image_url;
+  const cat = offer?.category || offer?.merchants?.category || 'bigfood';
+  return PAMIGO_CATEGORY_PHOTOS[cat] || 'https://images.unsplash.com/photo-1607082348824-0a96f2a4b9da?auto=format&fit=crop&w=600&q=75';
+}
+
 function renderTopDeals() {
   const sorted = [...allOffers].sort((a, b) => (b.discount_value || 0) - (a.discount_value || 0)).slice(0, 10);
   const el = $('dealsScroll');
@@ -408,8 +434,19 @@ function renderOffersGrid() {
   let list = [...allOffers];
   const el = $('offersGrid');
   if (!el) return;
-  if (!offersCategories.includes('all')) list = list.filter(o => o.category && offersCategories.includes(o.category));
-  if (offersSubCategories.length > 0) list = list.filter(o => o.sub_category && offersSubCategories.includes(o.sub_category));
+  if (!offersCategories.includes('all')) {
+    list = list.filter(o => {
+      const cat = o.category || o.merchants?.category;
+      return cat && offersCategories.includes(cat);
+    });
+  }
+  if (offersSubCategories.length > 0) {
+    list = list.filter(o => {
+      if (o.sub_category && offersSubCategories.includes(o.sub_category)) return true;
+      const mSubs = o.merchants?.sub_categories;
+      return Array.isArray(mSubs) && mSubs.some(s => offersSubCategories.includes(s));
+    });
+  }
   if (!list.length) {
     const isMerchant = currentProfile && currentProfile.role === 'merchant';
     const addOfferBtn = isMerchant ? `<button onclick="window.switchTab('dashboard')" style="background:#ff6b35;color:#fff;border:none;padding:12px 24px;border-radius:30px;font-weight:600;cursor:pointer;margin-top:15px">➕ أضف عرضك</button>` : '';
@@ -456,7 +493,6 @@ function renderOffersGrid() {
     `);
   }
 }
-
 window.loadMoreOffers = function() {
   offersDisplayCount += 20;
   renderOffersGrid();
