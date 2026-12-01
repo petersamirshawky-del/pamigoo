@@ -3573,11 +3573,34 @@ header, .header, .top-bar, .app-header {
         transform: translateY(-1px);
       }
 
+/* الكروت العامة */
       .card, .admin-item {
         background: var(--pm-card) !important;
         border-radius: 18px !important;
         border: 1px solid rgba(226, 232, 240, 0.9) !important;
         box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05) !important;
+      }
+
+      /* شريط المستخدم وزر الخروج */
+      .user-bar, .profile-bar, .top-user-bar, [class*="user-info"], [class*="account-bar"] {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 10px !important;
+        padding: 10px 14px !important;
+        margin: 10px 12px !important;
+        border-radius: 16px !important;
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.05) !important;
+      }
+      button[onclick*="logout"], button[onclick*="Logout"], [id*="logout"] {
+        padding: 6px 12px !important;
+        font-size: 12px !important;
+        border-radius: 999px !important;
+        font-weight: 700 !important;
+        width: auto !important;
+        flex-shrink: 0 !important;
       }
 
       .store-item, .pamigo-store-card {
